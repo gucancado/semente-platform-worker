@@ -5,11 +5,14 @@
  * relatório 'ok' — ou, a partir das 10:00 SP de segunda, quando há ao menos um
  * 'ok' (o que faltar vira aviso na mensagem de pontos para conferir).
  *
- * Toque em "Receber relatórios": o webhook faz o claim atômico na linha de
+ * Toque em "Receber relatórios": o webhook pega um lease curto na linha de
  * entrega (inline, para responder 200 na hora — a Meta reenvia o evento se a
  * resposta demora) e agenda o envio. A semana enviada é sempre a pronta mais
- * recente, mesmo que o botão seja de um convite antigo. Os textos saem em série,
- * 1 s entre mensagens (ordem de chegada); falha de um não para os outros.
+ * recente, mesmo que o botão seja de um convite antigo (basta o telefone ter
+ * alguma linha de entrega). Só saem os relatórios 'ok' ainda não entregues a
+ * este telefone (sent_workspace_ids, gravado mensagem a mensagem): tocar de novo
+ * depois de uma falha ou de um relatório regerado manda o que faltou. Os textos
+ * saem em série, 1 s entre mensagens; falha de um não para os outros.
  *
  * Telefones: só dígitos, com DDI (sem '+').
  */
@@ -32,8 +35,9 @@ import { reportWeek } from './core.js';
 import {
   claimDelivery,
   ensureDelivery,
-  getDelivery,
+  hasAnyDelivery,
   latestReadyWeek,
+  markWorkspaceSent,
   listReportsForWeek,
   pendingInvites,
   recordInvite,
@@ -60,9 +64,13 @@ export type DeliveryDeps = {
   /** Agenda o envio (webhook: setImmediate). Ausente = envia inline. */
   schedule?: (fn: () => Promise<void>) => void;
   latestReadyWeek: () => Promise<string | null>;
-  hasDelivery: (phone: string, weekStart: string) => Promise<boolean>;
+  /** O telefone tem alguma linha de entrega (de qualquer semana). */
+  hasAnyDelivery: (phone: string) => Promise<boolean>;
   ensureDelivery: (phone: string, weekStart: string) => Promise<void>;
-  claimDelivery: (phone: string, weekStart: string) => Promise<boolean>;
+  /** Lease do envio: workspaces já entregues, ou null se outro envio está em curso. */
+  claimDelivery: (phone: string, weekStart: string) => Promise<string[] | null>;
+  markWorkspaceSent: (phone: string, weekStart: string, workspaceId: string) => Promise<void>;
+  /** Solta o lease e grava o resultado do envio. */
   fetchRecipients: () => Promise<RecipientsEntry[]>;
   listReports: (weekStart: string, workspaceIds: string[]) => Promise<DeliveryReport[]>;
   recordSent: (phone: string, weekStart: string, count: number, error: string | null) => Promise<void>;
@@ -125,23 +133,38 @@ const byName = (a: DeliveryReport, b: DeliveryReport) =>
 const checkList = (c: unknown): string[] =>
   Array.isArray(c) ? c.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
 
+export type RecipientMessage = { text: string; workspaceId: string | null };
+
 /**
- * 1ª mensagem: "Antes de enviar: pontos para conferir" (só se houver ponto ou
- * relatório faltando); depois uma por cliente, em ordem alfabética.
+ * 1ª mensagem: "Antes de enviar: pontos para conferir" (só se houver ponto nos
+ * relatórios DESTE lote ou relatório faltando); depois uma por cliente, em ordem
+ * alfabética. `workspaceId` é null na mensagem de pontos. Nunca mostra id cru:
+ * relatório sem nome de cliente lista os pontos sem cabeçalho.
  */
-export function buildRecipientMessages(reports: DeliveryReport[], missingNames: string[]): string[] {
+export function buildRecipientBatch(reports: DeliveryReport[], missingNames: string[]): RecipientMessage[] {
   const ok = reports.filter((r) => r.status === 'ok' && r.message_text).sort(byName);
   const blocks: string[] = [];
   for (const r of ok) {
     const items = checkList(r.checks);
-    if (items.length > 0) blocks.push(`*${r.client_name ?? r.workspace_id}*\n${items.map((i) => `- ${i}`).join('\n')}`);
+    if (items.length === 0) continue;
+    const list = items.map((i) => `- ${i}`).join('\n');
+    blocks.push(r.client_name ? `*${r.client_name}*\n${list}` : list);
   }
   if (missingNames.length > 0) {
     blocks.push(`*Relatório não ficou pronto*\n${missingNames.map((n) => `- ${n}`).join('\n')}`);
   }
-  const msgs = ok.map((r) => r.message_text as string);
-  return blocks.length > 0 ? [`Antes de enviar: pontos para conferir\n\n${blocks.join('\n\n')}`, ...msgs] : msgs;
+  const msgs = ok.map((r) => ({ text: r.message_text as string, workspaceId: r.workspace_id }));
+  return blocks.length > 0
+    ? [{ text: `Antes de enviar: pontos para conferir\n\n${blocks.join('\n\n')}`, workspaceId: null }, ...msgs]
+    : msgs;
 }
+
+export function buildRecipientMessages(reports: DeliveryReport[], missingNames: string[]): string[] {
+  return buildRecipientBatch(reports, missingNames).map((m) => m.text);
+}
+
+/** Texto do toque que não tem relatório novo a mandar. */
+export const ALREADY_SENT_TEXT = 'Os relatórios desta semana já foram enviados.';
 
 /** Manda o convite da semana a um telefone e registra (sucesso ou erro). */
 export async function sendWeeklyInvite(deps: DeliveryDeps, phone: string, weekStart: string): Promise<boolean> {
@@ -184,63 +207,90 @@ export async function runInviteTick(deps: DeliveryDeps, now: Date): Promise<numb
   return sent;
 }
 
-/** Envia pontos + relatórios da semana a um telefone (já com claim feito). */
-export async function deliverWeeklyReports(deps: DeliveryDeps, phone: string, weekStart: string): Promise<void> {
+/**
+ * Envia (com o lease já pego) pontos + relatórios 'ok' da semana ainda não
+ * entregues a este telefone. Cada relatório entregue é gravado na hora, para
+ * uma queda no meio não reenviar o que já saiu. Nada pendente = um texto curto.
+ */
+export async function deliverWeeklyReports(
+  deps: DeliveryDeps,
+  phone: string,
+  weekStart: string,
+  alreadySent: string[] = [],
+): Promise<void> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let count = 0;
   const errors: string[] = [];
   try {
-    const wsIds = workspacesByPhone(await deps.fetchRecipients(), deps.testTo).get(phone) ?? [];
+    const recipients = await deps.fetchRecipients();
+    const wsIds = workspacesByPhone(recipients, deps.testTo).get(phone) ?? [];
+    const panelNames = new Map(recipients.map((w) => [w.workspaceId, w.clientName?.trim() || null]));
     const rows = await deps.listReports(weekStart, wsIds);
     const byWs = new Map(rows.map((r) => [r.workspace_id, r]));
     const ok = rows.filter((r) => r.status === 'ok' && r.message_text);
+    const done = new Set(alreadySent);
+    const pending = ok.filter((r) => !done.has(r.workspace_id));
     const missing = wsIds
       .filter((ws) => !ok.some((r) => r.workspace_id === ws))
-      .map((ws) => byWs.get(ws)?.client_name ?? ws);
-    const msgs = ok.length > 0 ? buildRecipientMessages(ok, missing) : [];
-    if (msgs.length === 0) errors.push('sem relatório pronto para este telefone');
-    for (let i = 0; i < msgs.length; i++) {
+      .map((ws) => panelNames.get(ws) ?? byWs.get(ws)?.client_name ?? null)
+      .filter((n): n is string => !!n);
+    const batch: RecipientMessage[] =
+      pending.length > 0 ? buildRecipientBatch(pending, missing) : [{ text: ALREADY_SENT_TEXT, workspaceId: null }];
+    for (let i = 0; i < batch.length; i++) {
+      const m = batch[i]!;
       if (i > 0) await sleep(MESSAGE_GAP_MS);
+      let delivered = false;
       try {
-        const r = await deps.sendText(phone, msgs[i]!);
-        if (r.ok) count += 1;
+        const r = await deps.sendText(phone, m.text);
+        if (r.ok) delivered = true;
         else errors.push(`msg ${i + 1}: ${sendError(r)}`);
       } catch (err) {
         errors.push(`msg ${i + 1}: ${errMsg(err)}`);
+      }
+      if (!delivered) continue;
+      count += 1;
+      if (!m.workspaceId) continue;
+      try {
+        await deps.markWorkspaceSent(phone, weekStart, m.workspaceId);
+      } catch (err) {
+        errors.push(`marcar entregue msg ${i + 1}: ${errMsg(err)}`);
       }
     }
   } catch (err) {
     errors.push(errMsg(err));
   }
   const error = errors.length > 0 ? errors.join('; ') : null;
-  await deps.recordSent(phone, weekStart, count, error);
+  try {
+    await deps.recordSent(phone, weekStart, count, error);
+  } catch (err) {
+    // O lease expira sozinho em SEND_LEASE_MINUTES.
+    deps.log?.warn({ phoneTail: phone.slice(-4), weekStart, err: errMsg(err) }, 'weekly-report: gravar fim do envio falhou');
+  }
   const meta = { phoneTail: phone.slice(-4), weekStart, count, error };
   if (error) deps.log?.warn(meta, 'weekly-report: entrega com erro');
   else deps.log?.info(meta, 'weekly-report: relatórios entregues');
 }
 
 /**
- * Toque no botão. 'nothing' = sem semana pronta ou telefone sem convite;
- * 'duplicate' = já tocado; 'sent' = claim feito e envio agendado (ou feito).
+ * Toque no botão. 'nothing' = sem semana pronta ou telefone sem nenhuma linha de
+ * entrega (não é destinatário); 'duplicate' = envio em curso (lease vivo), nada
+ * sai; 'sent' = lease pego e envio agendado (ou feito). A semana do payload não
+ * decide nada: vale sempre a semana pronta mais recente.
  */
 export async function handleWeeklyReportButton(
   deps: DeliveryDeps,
   rawPhone: string,
-  payload: string,
+  _payload: string,
 ): Promise<'sent' | 'duplicate' | 'nothing'> {
   const phone = digits(rawPhone);
-  const tapped = payload.startsWith(WEEKLY_REPORT_BUTTON_PAYLOAD_PREFIX)
-    ? payload.slice(WEEKLY_REPORT_BUTTON_PAYLOAD_PREFIX.length)
-    : '';
+  if (!phone) return 'nothing';
   const week = await deps.latestReadyWeek();
-  if (!phone || !week) return 'nothing';
-  if (!(await deps.hasDelivery(phone, week))) {
-    // Convite de semana antiga: a linha dele prova que é destinatário — manda a mais recente.
-    if (!tapped || tapped === week || !(await deps.hasDelivery(phone, tapped))) return 'nothing';
-    await deps.ensureDelivery(phone, week);
-  }
-  if (!(await deps.claimDelivery(phone, week))) return 'duplicate';
-  const job = () => deliverWeeklyReports(deps, phone, week);
+  if (!week) return 'nothing';
+  if (!(await deps.hasAnyDelivery(phone))) return 'nothing';
+  await deps.ensureDelivery(phone, week);
+  const alreadySent = await deps.claimDelivery(phone, week);
+  if (alreadySent === null) return 'duplicate';
+  const job = () => deliverWeeklyReports(deps, phone, week, alreadySent);
   if (deps.schedule) deps.schedule(job);
   else await job();
   return 'sent';
@@ -252,9 +302,10 @@ export function defaultDeliveryDeps(pool: Pool, phoneNumberId: string, log?: Log
     testTo: config.WEEKLY_REPORT_TEST_TO ?? null,
     log,
     latestReadyWeek: () => latestReadyWeek(pool),
-    hasDelivery: async (p, w) => (await getDelivery(pool, p, w)) !== null,
+    hasAnyDelivery: (p) => hasAnyDelivery(pool, p),
     ensureDelivery: (p, w) => ensureDelivery(pool, p, w),
     claimDelivery: (p, w) => claimDelivery(pool, p, w),
+    markWorkspaceSent: (p, w, ws) => markWorkspaceSent(pool, p, w, ws),
     fetchRecipients,
     listReports: (w, ids) => listReportsForWeek(pool, w, ids),
     recordSent: (p, w, c, e) => recordSent(pool, p, w, c, e),

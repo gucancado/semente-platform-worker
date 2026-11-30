@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  reportWeek, fmtPct, fmtBRL, fmtInt, singularLabel, computeChecks, buildClientMessage,
+  reportWeek, fmtPct, fmtBRL, fmtInt, singularLabel, computeChecks, buildClientMessage, metaCampaignLines,
 } from '../../src/weekly-report/core.js';
 import type { WeeklyReportNumbers, PlatformWeek, WhatsappWeek, AiText } from '../../src/weekly-report/types.js';
 
@@ -152,4 +152,58 @@ test('valor anterior nulo: sem variação (não "novo")', () => {
   assert.match(m, /^Cliques no link: 700$/m);
   assert.match(m, /^Conversas iniciadas no WhatsApp: 8$/m);
   assert.ok(!m.includes('novo'));
+});
+
+const camp = (name: string, spend: number, cad: number | null, msg: number | null = null) => ({
+  name, spend, revenue: null, messagingConversations: msg,
+  conversions: cad === null ? [] : [{ label: 'Cadastros', actionType: 'lead', value: cad, spendBasis: spend }],
+});
+
+test('destaques da Meta saem do código: top 4 por investimento, nada da IA', () => {
+  const n = base();
+  n.meta!.campaigns = [
+    camp('Pequena', 50, 1), camp('Grande', 900, 18), camp('Zerada', 300, 0),
+    camp('Média', 400, 8), camp('Quinta', 100, 2), camp('Sem gasto', 0, 5),
+  ];
+  const m = buildClientMessage(n, null, ai, week);
+  assert.ok(!m.includes('Campanha A: 12 cadastros'));
+  assert.deepEqual(metaCampaignLines(n, n.meta!), [
+    '- Grande: 18 cadastros a R$ 50,00 cada',
+    '- Média: 8 cadastros a R$ 50,00 cada',
+    '- Zerada: R$ 300,00 investidos, sem cadastros',
+    '- Quinta: 2 cadastros a R$ 50,00 cada',
+  ]);
+  assert.ok(m.includes('- Grande: 18 cadastros a R$ 50,00 cada'));
+});
+
+test('destaques da Meta sem conversão configurada usam conversas iniciadas', () => {
+  const n = base({ config: { meta: { conversions: [] } } });
+  n.meta!.campaigns = [camp('Wpp', 200, null, 10), camp('Fria', 100, null, null)];
+  assert.deepEqual(metaCampaignLines(n, n.meta!), [
+    '- Wpp: 10 conversas a R$ 20,00 cada',
+    '- Fria: R$ 100,00 investidos, sem conversas',
+  ]);
+});
+
+test('resumo geral: conversas da Meta não somem por rótulo parecido do Google (NeuroImpulse)', () => {
+  const n = base({
+    config: { contactName: 'Ana', meta: { conversions: [{ label: 'Contatos pelo site', actionType: 'contact' }] },
+      google: { conversions: [{ label: 'Conversas iniciadas', actionType: 'g' }] }, sumSiteContactAndConversations: true },
+  });
+  n.meta!.current.conversions = [conv('Contatos pelo site', 5)];
+  n.meta!.current.messagingConversations = 30;
+  n.google = { current: pw({ spend: 500, conversions: [conv('Conversas iniciadas', 12, 500)] }), previous: pw({ spend: 400 }), campaigns: [], graph: null, graphError: null };
+  const resumo = buildClientMessage(n, null, ai, week).split('*Resumo geral*')[1]!;
+  assert.match(resumo, /^Conversas iniciadas: 12$/m);
+  assert.match(resumo, /^Conversas iniciadas no WhatsApp: 30$/m);
+  assert.ok(resumo.includes('Contatos (site + conversas): 35'));
+});
+
+test('resumo geral: rótulo idêntico entre plataformas soma numa linha', () => {
+  const n = base();
+  n.meta!.current.conversions = [conv('Cadastros', 20)];
+  n.google = { current: pw({ spend: 500, conversions: [conv('Cadastros', 4, 500)] }), previous: pw({ spend: 400 }), campaigns: [], graph: null, graphError: null };
+  const resumo = buildClientMessage(n, null, ai, week).split('*Resumo geral*')[1]!;
+  assert.match(resumo, /^Cadastros: 24$/m);
+  assert.match(resumo, /^Conversas iniciadas no WhatsApp: 8$/m);
 });

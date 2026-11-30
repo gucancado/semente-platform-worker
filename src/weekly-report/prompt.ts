@@ -8,11 +8,9 @@ import type { ConvValue, PlatformReport, PlatformWeek, WeeklyReportNumbers } fro
 export const WEEKLY_REPORT_SYSTEM = `Você é analista de tráfego pago da agência BeeAds e escreve trechos de texto do relatório semanal que o gerente da conta encaminha ao cliente por WhatsApp. O código monta a mensagem e os números; você fornece só os trechos de texto abaixo.
 
 Responda SOMENTE com um JSON válido, sem texto antes ou depois e sem markdown, neste formato:
-{"destaquesMeta": string[], "destaquesGoogle": string[], "leitura": string, "pergunta": string, "pontosExtras": string[]}
+{"leitura": string, "pergunta": string, "pontosExtras": string[]}
 
-Campos:
-- destaquesMeta: de 2 a 4 itens sobre as campanhas da Meta. Formato de cada um: "Campanha X: N <conversão> a R$ Y cada", copiando campanha, quantidade de resultados e custo exatamente dos números dados. Lista vazia se não houver campanha da Meta.
-- destaquesGoogle: de 0 a 3 itens, no mesmo formato, para as campanhas do Google. Lista vazia se não houver Google ou campanhas relevantes.
+Campos (os destaques por campanha são montados pelo código; não escreva lista de campanhas):
 - leitura: de 2 a 4 frases em tom de conversa com o cliente: o que mudou na semana contra a anterior, a causa provável e o próximo passo.
 - pergunta: UMA pergunta curta ao cliente, útil para a próxima semana (por exemplo sobre qualidade dos contatos, promoção, sazonalidade ou disponibilidade de agenda).
 - pontosExtras: de 0 a 5 suspeitas ou pontos para conferir INTERNAMENTE antes de enviar (o cliente não vê), por exemplo disparo ativo contado como contato, queda ou salto atípico, conversão zerada com investimento, divergência entre fontes.
@@ -117,14 +115,15 @@ export function parseAiText(raw: string): AiText | null {
   try { obj = JSON.parse(s); } catch { return null; }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const o = obj as Record<string, unknown>;
-  const destaquesMeta = strList(o.destaquesMeta, 4);
-  const destaquesGoogle = strList(o.destaquesGoogle ?? [], 3);
+  // destaquesMeta/destaquesGoogle: aceitos por compatibilidade, mas não vão para a mensagem.
+  const destaquesMeta = strList(o.destaquesMeta ?? [], 4) ?? [];
+  const destaquesGoogle = strList(o.destaquesGoogle ?? [], 3) ?? [];
   const pontosExtras = strList(o.pontosExtras ?? [], 5);
-  if (!destaquesMeta || !destaquesGoogle || !pontosExtras) return null;
+  if (!pontosExtras) return null;
   if (typeof o.leitura !== 'string' || typeof o.pergunta !== 'string') return null;
   const leitura = o.leitura.trim();
   const pergunta = o.pergunta.trim();
   if (!leitura || !pergunta) return null;
-  if ([leitura, pergunta, ...destaquesMeta, ...destaquesGoogle].some((t) => EMOJI.test(t))) return null;
+  if ([leitura, pergunta].some((x) => EMOJI.test(x))) return null;
   return { destaquesMeta, destaquesGoogle, leitura, pergunta, pontosExtras };
 }

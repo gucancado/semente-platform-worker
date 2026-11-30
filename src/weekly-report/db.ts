@@ -1,6 +1,8 @@
 /**
  * src/weekly-report/db.ts — acesso a dados do relatório semanal por WhatsApp.
- * `claimDelivery` é um UPDATE atômico: quem o ganha envia; o resto é toque repetido.
+ * `claimDelivery` é um lease atômico (sending_until): quem o ganha envia o que falta;
+ * outro toque com o lease vivo é 'duplicate'. O que já foi entregue fica em
+ * sent_workspace_ids, gravado mensagem a mensagem.
  */
 import type { Pool } from 'pg';
 
@@ -48,7 +50,12 @@ export type WeeklyReportDeliveryRow = {
   sent_count: number | null;
   error: string | null;
   invite_attempts: number;
+  sent_workspace_ids: string[];
+  sending_until: Date | null;
 };
+
+/** Duração do lease de envio: um toque durante o envio em curso é 'duplicate'. */
+export const SEND_LEASE_MINUTES = 5;
 
 /** Tentativas de convite por telefone por semana; depois disso o poller desiste. */
 export const MAX_INVITE_ATTEMPTS = 3;
@@ -131,22 +138,48 @@ export async function getDelivery(
 ): Promise<WeeklyReportDeliveryRow | null> {
   const { rows } = await pool.query<WeeklyReportDeliveryRow>(
     `/* wr:get-delivery */ SELECT phone, to_char(week_start, 'YYYY-MM-DD') AS week_start, invite_wamid,
-            invite_sent_at, invite_error, clicked_at, sent_at, sent_count, error, invite_attempts
+            invite_sent_at, invite_error, clicked_at, sent_at, sent_count, error, invite_attempts,
+            sent_workspace_ids, sending_until
        FROM weekly_report_deliveries WHERE phone = $1 AND week_start = $2::date`,
     [phone, weekStart],
   );
   return rows[0] ?? null;
 }
 
-/** Claim atômico do toque no botão: true só para o primeiro toque. */
-export async function claimDelivery(pool: Pool, phone: string, weekStart: string): Promise<boolean> {
+/** O telefone já tem alguma linha de entrega (de qualquer semana) — prova de que é destinatário. */
+export async function hasAnyDelivery(pool: Pool, phone: string): Promise<boolean> {
   const { rowCount } = await pool.query(
-    `/* wr:claim */ UPDATE weekly_report_deliveries SET clicked_at = now()
-      WHERE phone = $1 AND week_start = $2::date AND clicked_at IS NULL
-      RETURNING 1`,
-    [phone, weekStart],
+    `/* wr:any-delivery */ SELECT 1 FROM weekly_report_deliveries WHERE phone = $1 LIMIT 1`,
+    [phone],
   );
   return (rowCount ?? 0) > 0;
+}
+
+/**
+ * Lease atômico do envio. Devolve os workspaces já entregues nesta semana, ou
+ * null se outro envio está em curso (lease vivo) ou a linha não existe.
+ */
+export async function claimDelivery(pool: Pool, phone: string, weekStart: string): Promise<string[] | null> {
+  const { rows } = await pool.query<{ sent_workspace_ids: string[] }>(
+    `/* wr:claim */ UPDATE weekly_report_deliveries
+        SET sending_until = now() + make_interval(mins => $3), clicked_at = coalesce(clicked_at, now())
+      WHERE phone = $1 AND week_start = $2::date AND (sending_until IS NULL OR sending_until < now())
+      RETURNING sent_workspace_ids`,
+    [phone, weekStart, SEND_LEASE_MINUTES],
+  );
+  return rows[0] ? rows[0].sent_workspace_ids : null;
+}
+
+/** Marca um workspace como entregue (logo após a mensagem dele sair). */
+export async function markWorkspaceSent(pool: Pool, phone: string, weekStart: string, workspaceId: string): Promise<void> {
+  await pool.query(
+    `/* wr:mark-sent */ UPDATE weekly_report_deliveries
+        SET sent_workspace_ids = CASE WHEN $3 = ANY(sent_workspace_ids) THEN sent_workspace_ids
+                                      ELSE array_append(sent_workspace_ids, $3) END,
+            sent_at = now()
+      WHERE phone = $1 AND week_start = $2::date`,
+    [phone, weekStart, workspaceId],
+  );
 }
 
 /**
@@ -169,7 +202,10 @@ export async function recordInvite(
   );
 }
 
-/** sent_at = entrega SEM erro; com erro, fica nulo e o erro fica gravado. */
+/**
+ * Fim do envio: solta o lease, soma as mensagens enviadas e grava o erro (ou limpa).
+ * sent_at = hora do último envio com sucesso (não muda se nada saiu).
+ */
 export async function recordSent(
   pool: Pool,
   phone: string,
@@ -179,8 +215,9 @@ export async function recordSent(
 ): Promise<void> {
   await pool.query(
     `/* wr:sent */ UPDATE weekly_report_deliveries
-        SET sent_at = CASE WHEN $4::text IS NULL THEN now() ELSE NULL END,
-            sent_count = $3, error = $4::text
+        SET sending_until = NULL,
+            sent_at = CASE WHEN $3 > 0 THEN now() ELSE sent_at END,
+            sent_count = coalesce(sent_count, 0) + $3, error = $4::text
       WHERE phone = $1 AND week_start = $2::date`,
     [phone, weekStart, count, error],
   );

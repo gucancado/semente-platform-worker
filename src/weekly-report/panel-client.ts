@@ -6,7 +6,12 @@
 import type { ReportWeek } from './core.js';
 import type { WeeklyReportNumbers } from './types.js';
 
-export type RecipientsEntry = { workspaceId: string; recipients: { userId: string; name: string; phone: string }[] };
+export type RecipientsEntry = {
+  workspaceId: string;
+  /** Nome do cliente no painel (opcional: painel antigo não manda). */
+  clientName?: string | null;
+  recipients: { userId: string; name: string; phone: string }[];
+};
 
 function panelBase(): string {
   return (process.env.PANEL_URL?.trim() || 'https://painel.beeads.com.br').replace(/\/$/, '');

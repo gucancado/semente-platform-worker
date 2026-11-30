@@ -83,7 +83,31 @@ function revenueLine(cur: PlatformWeek, prev: PlatformWeek): string | null {
   return line;
 }
 
-function metaBlock(n: WeeklyReportNumbers, r: PlatformReport, ai: AiText): string {
+const MAX_META_CAMPAIGN_LINES = 4;
+
+/**
+ * Destaques por campanha da Meta, montados pelo código (a IA não escreve número):
+ * até 4 campanhas com investimento, da maior para a menor, pela 1ª conversão
+ * configurada (sem conversão configurada: conversas iniciadas, rótulo "conversas").
+ */
+export function metaCampaignLines(n: WeeklyReportNumbers, r: PlatformReport): string[] {
+  const cfg = n.config.meta?.conversions[0] ?? null;
+  const label = (cfg?.label ?? 'conversas').trim().toLowerCase();
+  return r.campaigns
+    .filter((k) => k.spend > 0)
+    .sort((a, b) => b.spend - a.spend)
+    .slice(0, MAX_META_CAMPAIGN_LINES)
+    .map((k) => {
+      const value = cfg
+        ? (k.conversions.find((c) => c.actionType === cfg.actionType && c.label === cfg.label)
+          ?? k.conversions.find((c) => c.label === cfg.label))?.value ?? 0
+        : k.messagingConversations ?? 0;
+      if (value <= 0) return `- ${k.name}: ${fmtBRL(k.spend)} investidos, sem ${label}`;
+      return `- ${k.name}: ${fmtInt(value)} ${label} a ${fmtBRL(k.spend / value)} cada`;
+    });
+}
+
+function metaBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
   const c = r.current;
   const p = r.previous;
   const lines = ['*Meta Ads*', `Investimento: ${fmtBRL(c.spend)} (${fmtPct(c.spend, p.spend)})`];
@@ -109,7 +133,7 @@ function metaBlock(n: WeeklyReportNumbers, r: PlatformReport, ai: AiText): strin
   if (n.config.meta?.showAddToCart && c.addToCart !== null) {
     lines.push(`Adições ao carrinho: ${fmtInt(c.addToCart)}${varOrEmpty(c.addToCart, p.addToCart)}`);
   }
-  for (const d of ai.destaquesMeta.slice(0, 4)) lines.push(`- ${d}`);
+  lines.push(...metaCampaignLines(n, r));
   return lines.join('\n');
 }
 
@@ -147,7 +171,8 @@ function summaryBlock(n: WeeklyReportNumbers, ai: AiText): string {
   const prev = (n.meta?.previous.spend ?? 0) + (n.google?.previous.spend ?? 0);
   const lines = ['*Resumo geral*', `Investimento total: ${fmtBRL(cur)} (${fmtPct(cur, prev)})`];
 
-  // Soma só conversões de mesmo rótulo (mesmo tipo de resultado); tipos diferentes ficam em linhas separadas.
+  // Soma só linhas de rótulo IDÊNTICO entre plataformas; rótulos diferentes (mesmo que
+  // parecidos, como "Conversas iniciadas" do Google) ficam em linhas separadas.
   const byLabel = new Map<string, { label: string; value: number }>();
   const add = (r: PlatformReport | null, round: boolean) => {
     for (const c of r?.current.conversions ?? []) {
@@ -159,11 +184,18 @@ function summaryBlock(n: WeeklyReportNumbers, ai: AiText): string {
   };
   add(n.meta, false);
   add(n.google, true);
-  for (const e of byLabel.values()) lines.push(`${e.label}: ${fmtInt(e.value)}`);
 
+  // Conversas iniciadas da Meta são uma linha própria. Só some se a própria Meta já
+  // tiver uma conversão com esse rótulo exato (seria o mesmo número contado 2x).
   const msg = n.meta?.current.messagingConversations ?? null;
-  const hasConversasLabel = [...byLabel.keys()].some((k) => k.startsWith('conversas'));
-  if (msg !== null && !hasConversasLabel) lines.push(`Conversas iniciadas no WhatsApp: ${fmtInt(msg)}`);
+  const MSG_LABEL = 'Conversas iniciadas no WhatsApp';
+  const msgKey = MSG_LABEL.toLowerCase();
+  const metaHasMsgLabel = (n.meta?.current.conversions ?? []).some((c) => c.label.trim().toLowerCase() === msgKey);
+  if (msg !== null && !metaHasMsgLabel) {
+    const e = byLabel.get(msgKey);
+    if (e) e.value += msg; else byLabel.set(msgKey, { label: MSG_LABEL, value: msg });
+  }
+  for (const e of byLabel.values()) lines.push(`${e.label}: ${fmtInt(e.value)}`);
   if (n.config.sumSiteContactAndConversations) {
     const first = n.meta?.current.conversions[0];
     if (first && msg !== null) lines.push(`Contatos (site + conversas): ${fmtInt(first.value + msg)}`);
@@ -176,7 +208,7 @@ function summaryBlock(n: WeeklyReportNumbers, ai: AiText): string {
 export function buildClientMessage(n: WeeklyReportNumbers, wa: WhatsappWeek | null, ai: AiText, week: ReportWeek): string {
   const name = n.config.contactName?.trim();
   const blocks = [`Oi, ${name ? name : 'pessoal'}! Resumo da semana (${week.label})`];
-  if (n.meta) blocks.push(metaBlock(n, n.meta, ai));
+  if (n.meta) blocks.push(metaBlock(n, n.meta));
   if (n.google) blocks.push(googleBlock(n, n.google));
   if (wa) blocks.push(whatsappBlock(wa));
   blocks.push(summaryBlock(n, ai));

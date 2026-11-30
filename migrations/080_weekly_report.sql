@@ -1,7 +1,8 @@
 -- Relatório semanal por WhatsApp: um relatório por (workspace, semana) e uma linha
 -- de entrega por (telefone, semana). A semana é a segunda-feira (dia civil de SP).
--- O toque no botão faz claim atômico em weekly_report_deliveries.clicked_at, que é
--- o que torna o envio idempotente.
+-- O toque no botão pega um lease curto (sending_until) na linha de entrega e manda
+-- só os relatórios 'ok' cujo workspace ainda não está em sent_workspace_ids — é o
+-- que torna o envio idempotente E permite mandar depois o que ficou faltando.
 CREATE TABLE IF NOT EXISTS weekly_reports (
   workspace_id  TEXT NOT NULL,
   week_start    DATE NOT NULL,
@@ -35,3 +36,9 @@ CREATE TABLE IF NOT EXISTS weekly_report_deliveries (
 
 -- Tentativas de convite (o poller para depois de 3 falhas na semana).
 ALTER TABLE weekly_report_deliveries ADD COLUMN IF NOT EXISTS invite_attempts INTEGER NOT NULL DEFAULT 0;
+
+-- Workspaces cujo relatório já foi entregue a este telefone nesta semana (gravado
+-- a cada mensagem enviada, para uma queda no meio não reenviar o que já foi).
+ALTER TABLE weekly_report_deliveries ADD COLUMN IF NOT EXISTS sent_workspace_ids TEXT[] NOT NULL DEFAULT '{}';
+-- Lease do envio em curso: outro toque antes de expirar é 'duplicate'.
+ALTER TABLE weekly_report_deliveries ADD COLUMN IF NOT EXISTS sending_until TIMESTAMPTZ;

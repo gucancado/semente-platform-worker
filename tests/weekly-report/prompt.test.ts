@@ -29,13 +29,15 @@ test('parseAiText aceita JSON puro e dentro de ```json', () => {
   assert.deepEqual(parseAiText('```json\n' + JSON.stringify(good) + '\n```'), good);
 });
 
-test('parseAiText recusa faltando leitura, destaquesMeta não-array, emoji, vazios', () => {
+test('parseAiText recusa faltando leitura, emoji, vazios; destaques são tolerados', () => {
   const { leitura: _l, ...semLeitura } = good;
   assert.equal(parseAiText(JSON.stringify(semLeitura)), null);
-  assert.equal(parseAiText(JSON.stringify({ ...good, destaquesMeta: 'x' })), null);
+  assert.deepEqual(parseAiText(JSON.stringify({ ...good, destaquesMeta: 'x' }))?.destaquesMeta, []);
+  const { destaquesMeta: _d, destaquesGoogle: _g, ...semDestaques } = good;
+  assert.equal(parseAiText(JSON.stringify(semDestaques))?.leitura, 'Subiu.');
+  assert.ok(!WEEKLY_REPORT_SYSTEM.includes('destaquesMeta'));
   assert.equal(parseAiText(JSON.stringify({ ...good, leitura: 'Boa semana 🚀' })), null);
   assert.equal(parseAiText(JSON.stringify({ ...good, pergunta: 'ok 😀' })), null);
-  assert.equal(parseAiText(JSON.stringify({ ...good, destaquesGoogle: ['x ✅'] })), null);
   assert.equal(parseAiText(JSON.stringify({ ...good, leitura: '   ' })), null);
   assert.equal(parseAiText(JSON.stringify({ ...good, pergunta: '' })), null);
   assert.equal(parseAiText('não é json'), null);

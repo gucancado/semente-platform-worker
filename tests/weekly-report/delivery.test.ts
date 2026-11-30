@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ALREADY_SENT_TEXT,
   buildRecipientMessages,
   handleWeeklyReportButton,
   planInvites,
@@ -73,30 +74,50 @@ test('buildRecipientMessages: pontos para conferir primeiro, com cliente e falta
   assert.deepEqual(msgs.slice(1), ['msg Alfa', 'msg Zeta']);
 });
 
-type Fake = DeliveryDeps & { texts: [string, string][]; templates: [string, string][]; sent: unknown[]; rows: Map<string, { clicked: boolean }> };
+type Row = { sent: string[]; busy: boolean };
+type Fake = DeliveryDeps & {
+  texts: [string, string][]; templates: [string, string][]; sent: unknown[]; rows: Map<string, Row>;
+  reports: Map<string, DeliveryReport>;
+};
 
-function fake(o: { ready?: string | null; rows?: string[]; claimed?: string[] } = {}): Fake {
-  const rows = new Map<string, { clicked: boolean }>();
-  for (const k of o.rows ?? []) rows.set(k, { clicked: (o.claimed ?? []).includes(k) });
+const P1 = '5531911111111';
+const W = '2026-11-23';
+const key = (p: string, w: string) => `${p}|${w}`;
+
+function fake(o: { ready?: string | null; rows?: string[]; busy?: string[] } = {}): Fake {
+  const rows = new Map<string, Row>();
+  for (const k of o.rows ?? []) rows.set(k, { sent: [], busy: (o.busy ?? []).includes(k) });
+  const reports = new Map<string, DeliveryReport>([
+    ['w1', rep('w1', 'Alfa', ['x'])],
+    ['w2', rep('w2', 'Beta', [])],
+  ]);
   const texts: [string, string][] = [];
   const templates: [string, string][] = [];
   const sent: unknown[] = [];
   const f: Fake = {
-    texts, templates, sent, rows,
+    texts, templates, sent, rows, reports,
     testTo: null,
     sleep: async () => {},
-    latestReadyWeek: async () => (o.ready === undefined ? '2026-11-23' : o.ready),
-    hasDelivery: async (p, w) => rows.has(`${p}|${w}`),
-    ensureDelivery: async (p, w) => { if (!rows.has(`${p}|${w}`)) rows.set(`${p}|${w}`, { clicked: false }); },
+    latestReadyWeek: async () => (o.ready === undefined ? W : o.ready),
+    hasAnyDelivery: async (p) => [...rows.keys()].some((k) => k.startsWith(`${p}|`)),
+    ensureDelivery: async (p, w) => { if (!rows.has(key(p, w))) rows.set(key(p, w), { sent: [], busy: false }); },
     claimDelivery: async (p, w) => {
-      const r = rows.get(`${p}|${w}`);
-      if (!r || r.clicked) return false;
-      r.clicked = true;
-      return true;
+      const r = rows.get(key(p, w));
+      if (!r || r.busy) return null;
+      r.busy = true;
+      return [...r.sent];
+    },
+    markWorkspaceSent: async (p, w, ws) => {
+      const r = rows.get(key(p, w))!;
+      if (!r.sent.includes(ws)) r.sent.push(ws);
     },
     fetchRecipients: async () => recipients,
-    listReports: async (_w, ids) => ids.map((id) => rep(id, id === 'w1' ? 'Alfa' : 'Beta', id === 'w1' ? ['x'] : [])),
-    recordSent: async (p, w, c, e) => { sent.push({ p, w, c, e }); },
+    listReports: async (_w, ids) => ids.map((id) => reports.get(id)).filter((r): r is DeliveryReport => !!r),
+    recordSent: async (p, w, c, e) => {
+      sent.push({ p, w, c, e });
+      const r = rows.get(key(p, w));
+      if (r) r.busy = false;
+    },
     recordInvite: async () => {},
     pendingInvites: async () => [],
     sendText: async (to, text) => { texts.push([to, text]); return { ok: true, send_id: 'wamid' }; },
@@ -105,61 +126,113 @@ function fake(o: { ready?: string | null; rows?: string[]; claimed?: string[] } 
   return f;
 }
 
-test('handleWeeklyReportButton: claim falso (já tocado) → duplicate e zero envios', async () => {
-  const d = fake({ rows: ['5531911111111|2026-11-23'], claimed: ['5531911111111|2026-11-23'] });
-  const r = await handleWeeklyReportButton(d, '+5531911111111', 'weekly_report:2026-11-23');
-  assert.equal(r, 'duplicate');
+const tap = (d: Fake, payload = `weekly_report:${W}`) => handleWeeklyReportButton(d, `+${P1}`, payload);
+
+test('handleWeeklyReportButton: lease ocupado → duplicate e zero envios', async () => {
+  const d = fake({ rows: [key(P1, W)], busy: [key(P1, W)] });
+  assert.equal(await tap(d), 'duplicate');
   assert.equal(d.texts.length, 0);
   assert.equal(d.sent.length, 0);
 });
 
-test('handleWeeklyReportButton: sem linha de entrega → nothing', async () => {
+test('handleWeeklyReportButton: telefone sem nenhuma linha de entrega → nothing', async () => {
   const d = fake({ rows: [] });
-  assert.equal(await handleWeeklyReportButton(d, '+5531911111111', 'weekly_report:2026-11-23'), 'nothing');
+  assert.equal(await tap(d), 'nothing');
   assert.equal(d.texts.length, 0);
+  assert.equal(d.rows.size, 0);
 });
 
 test('handleWeeklyReportButton: sem semana pronta → nothing', async () => {
-  const d = fake({ ready: null, rows: ['5531911111111|2026-11-23'] });
-  assert.equal(await handleWeeklyReportButton(d, '+5531911111111', 'weekly_report:2026-11-23'), 'nothing');
+  const d = fake({ ready: null, rows: [key(P1, W)] });
+  assert.equal(await tap(d), 'nothing');
 });
 
-test('handleWeeklyReportButton: payload de semana antiga manda a semana pronta mais recente', async () => {
-  const d = fake({ ready: '2026-11-23', rows: ['5531911111111|2026-11-16'] });
-  const r = await handleWeeklyReportButton(d, '+5531911111111', 'weekly_report:2026-11-16');
-  assert.equal(r, 'sent');
+test('handleWeeklyReportButton: toque de semana antiga sem linha da semana-alvo manda a semana-alvo', async () => {
+  const d = fake({ ready: W, rows: [key(P1, '2026-11-16')] });
+  assert.equal(await tap(d, 'weekly_report:2026-11-16'), 'sent');
   // pontos (Alfa tem check) + Alfa + Beta
   assert.equal(d.texts.length, 3);
   assert.ok(d.texts[0]![1].startsWith('Antes de enviar'));
   assert.deepEqual(d.texts.slice(1).map((t) => t[1]), ['msg Alfa', 'msg Beta']);
-  assert.deepEqual(d.sent, [{ p: '5531911111111', w: '2026-11-23', c: 3, e: null }]);
-  // segundo toque não reenvia
-  assert.equal(await handleWeeklyReportButton(d, '+5531911111111', 'weekly_report:2026-11-16'), 'duplicate');
-  assert.equal(d.texts.length, 3);
+  assert.deepEqual(d.sent, [{ p: P1, w: W, c: 3, e: null }]);
+  assert.deepEqual(d.rows.get(key(P1, W))!.sent, ['w1', 'w2']);
 });
 
-test('handleWeeklyReportButton: falha de um envio não para os outros e vai para error', async () => {
-  const d = fake({ rows: ['5531911111111|2026-11-23'] });
+test('handleWeeklyReportButton: nada pendente → só o texto curto, sem pontos', async () => {
+  const d = fake({ rows: [key(P1, W)] });
+  assert.equal(await tap(d), 'sent');
+  assert.equal(d.texts.length, 3);
+  assert.equal(await tap(d), 'sent');
+  assert.equal(d.texts.length, 4);
+  assert.equal(d.texts[3]![1], ALREADY_SENT_TEXT);
+  assert.equal(ALREADY_SENT_TEXT, 'Os relatórios desta semana já foram enviados.');
+});
+
+test('handleWeeklyReportButton: relatório regerado depois de envio parcial sai no toque seguinte', async () => {
+  const d = fake({ rows: [key(P1, W)] });
+  d.reports.set('w2', { ...rep('w2', 'Beta'), status: 'failed', message_text: null });
+  assert.equal(await tap(d), 'sent');
+  // pontos (Alfa + Beta faltando, por nome) + Alfa
+  assert.equal(d.texts.length, 2);
+  assert.match(d.texts[0]![1], /Relatório não ficou pronto\*\n- Beta/);
+  assert.doesNotMatch(d.texts[0]![1], /w2/);
+  assert.deepEqual(d.rows.get(key(P1, W))!.sent, ['w1']);
+  // Beta regerado ok
+  d.reports.set('w2', rep('w2', 'Beta', ['conferir saldo']));
+  assert.equal(await tap(d), 'sent');
+  assert.equal(d.texts.length, 4);
+  assert.match(d.texts[2]![1], /\*Beta\*\n- conferir saldo/);
+  assert.doesNotMatch(d.texts[2]![1], /Alfa/);
+  assert.equal(d.texts[3]![1], 'msg Beta');
+  assert.deepEqual(d.rows.get(key(P1, W))!.sent, ['w1', 'w2']);
+});
+
+test('handleWeeklyReportButton: faltante sem nome nunca aparece como id', async () => {
+  const d = fake({ rows: [key(P1, W)] });
+  d.reports.delete('w2');
+  assert.equal(await tap(d), 'sent');
+  assert.doesNotMatch(d.texts[0]![1], /w2|não ficou pronto/);
+});
+
+test('handleWeeklyReportButton: falha no meio guarda o que saiu e o novo toque manda só o resto', async () => {
+  const d = fake({ rows: [key(P1, W)] });
   let n = 0;
+  const realSend = d.sendText;
   d.sendText = async (to, text) => {
     n += 1;
-    if (n === 2) return { ok: false, send_id: null, status: 400, detail: { error: { message: 'boom' } } };
-    d.texts.push([to, text]);
-    return { ok: true, send_id: 'w' };
+    if (n === 3) return { ok: false, send_id: null, status: 400, detail: { error: { message: 'boom' } } };
+    return realSend(to, text);
   };
-  assert.equal(await handleWeeklyReportButton(d, '5531911111111', 'weekly_report:2026-11-23'), 'sent');
-  assert.equal(d.texts.length, 2);
+  assert.equal(await tap(d), 'sent');
+  assert.deepEqual(d.texts.slice(1).map((t) => t[1]), ['msg Alfa']);
   const s = d.sent[0] as { c: number; e: string | null };
   assert.equal(s.c, 2);
   assert.match(s.e ?? '', /400/);
+  assert.deepEqual(d.rows.get(key(P1, W))!.sent, ['w1']);
+  assert.equal(d.rows.get(key(P1, W))!.busy, false);
+  d.sendText = realSend;
+  assert.equal(await tap(d), 'sent');
+  // só Beta (sem pontos: Beta não tem check e nada falta)
+  assert.deepEqual(d.texts.slice(2).map((t) => t[1]), ['msg Beta']);
+  assert.deepEqual(d.rows.get(key(P1, W))!.sent, ['w1', 'w2']);
 });
 
-test('handleWeeklyReportButton: schedule recebe o envio (webhook responde antes)', async () => {
-  const d = fake({ rows: ['5531911111111|2026-11-23'] });
+test('handleWeeklyReportButton: falha no painel solta o lease e não marca nada', async () => {
+  const d = fake({ rows: [key(P1, W)] });
+  d.fetchRecipients = async () => { throw new Error('HTTP 503'); };
+  assert.equal(await tap(d), 'sent');
+  assert.equal(d.texts.length, 0);
+  assert.equal(d.rows.get(key(P1, W))!.busy, false);
+  assert.match((d.sent[0] as { e: string }).e, /503/);
+});
+
+test('handleWeeklyReportButton: schedule recebe o envio; toque repetido com envio agendado é duplicate', async () => {
+  const d = fake({ rows: [key(P1, W)] });
   const jobs: (() => Promise<void>)[] = [];
   d.schedule = (fn) => { jobs.push(fn); };
-  assert.equal(await handleWeeklyReportButton(d, '5531911111111', 'weekly_report:2026-11-23'), 'sent');
+  assert.equal(await tap(d), 'sent');
   assert.equal(d.texts.length, 0);
+  assert.equal(await tap(d), 'duplicate');
   await jobs[0]!();
   assert.equal(d.texts.length, 3);
 });
