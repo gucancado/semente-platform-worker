@@ -73,7 +73,7 @@ export const CloudWebhookSchema = z.object({
                     .object({ caption: z.string().optional(), id: z.string().optional() })
                     .optional(),
                   audio: z.object({ id: z.string().optional() }).optional(),
-                  button: z.object({ text: z.string().optional() }).optional(),
+                  button: z.object({ text: z.string().optional(), payload: z.string().optional() }).optional(),
                   interactive: z.unknown().optional(),
                   context: z.unknown().optional(),
                 })
@@ -101,6 +101,8 @@ export type ParsedCloudMessage = {
   fromMe: false;             // Cloud API webhook só recebe inbound
   pushName: string | null;
   messageText: string | null;
+  /** Payload do botão de resposta rápida de template (`type: "button"`), ou null. */
+  buttonPayload: string | null;
   rawEventId: string;        // wamid....
   phoneNumberId: string;     // do `metadata.phone_number_id`
   wabaId: string;            // entry.id
@@ -180,6 +182,7 @@ export function parseCloudPayload(
           fromMe: false,
           pushName: contact?.profile?.name ?? null,
           messageText: extractCloudMessageText(msg),
+          buttonPayload: msg.type === 'button' ? msg.button?.payload ?? null : null,
           rawEventId: msg.id,
           phoneNumberId,
           wabaId,

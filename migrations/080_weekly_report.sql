@@ -32,3 +32,6 @@ CREATE TABLE IF NOT EXISTS weekly_report_deliveries (
   error           TEXT,
   PRIMARY KEY (phone, week_start)
 );
+
+-- Tentativas de convite (o poller para depois de 3 falhas na semana).
+ALTER TABLE weekly_report_deliveries ADD COLUMN IF NOT EXISTS invite_attempts INTEGER NOT NULL DEFAULT 0;

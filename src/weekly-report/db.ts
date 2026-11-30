@@ -47,7 +47,11 @@ export type WeeklyReportDeliveryRow = {
   sent_at: Date | null;
   sent_count: number | null;
   error: string | null;
+  invite_attempts: number;
 };
+
+/** Tentativas de convite por telefone por semana; depois disso o poller desiste. */
+export const MAX_INVITE_ATTEMPTS = 3;
 
 const REPORT_COLS = `workspace_id, to_char(week_start, 'YYYY-MM-DD') AS week_start, status, client_name,
   message_text, checks, sources, provider, model, tokens_in, tokens_out, cost_usd, error, generated_at`;
@@ -120,6 +124,20 @@ export async function ensureDelivery(pool: Pool, phone: string, weekStart: strin
   );
 }
 
+export async function getDelivery(
+  pool: Pool,
+  phone: string,
+  weekStart: string,
+): Promise<WeeklyReportDeliveryRow | null> {
+  const { rows } = await pool.query<WeeklyReportDeliveryRow>(
+    `/* wr:get-delivery */ SELECT phone, to_char(week_start, 'YYYY-MM-DD') AS week_start, invite_wamid,
+            invite_sent_at, invite_error, clicked_at, sent_at, sent_count, error, invite_attempts
+       FROM weekly_report_deliveries WHERE phone = $1 AND week_start = $2::date`,
+    [phone, weekStart],
+  );
+  return rows[0] ?? null;
+}
+
 /** Claim atômico do toque no botão: true só para o primeiro toque. */
 export async function claimDelivery(pool: Pool, phone: string, weekStart: string): Promise<boolean> {
   const { rowCount } = await pool.query(
@@ -131,7 +149,10 @@ export async function claimDelivery(pool: Pool, phone: string, weekStart: string
   return (rowCount ?? 0) > 0;
 }
 
-/** Registra o convite: com erro, invite_sent_at fica nulo e o telefone segue pendente. */
+/**
+ * Registra o convite: com erro, invite_sent_at fica nulo e o telefone segue
+ * pendente até MAX_INVITE_ATTEMPTS tentativas na semana.
+ */
 export async function recordInvite(
   pool: Pool,
   phone: string,
@@ -141,13 +162,14 @@ export async function recordInvite(
 ): Promise<void> {
   await pool.query(
     `/* wr:invite */ UPDATE weekly_report_deliveries
-        SET invite_wamid = $3, invite_error = $4::text,
+        SET invite_wamid = $3, invite_error = $4::text, invite_attempts = invite_attempts + 1,
             invite_sent_at = CASE WHEN $4::text IS NULL THEN now() ELSE NULL END
       WHERE phone = $1 AND week_start = $2::date`,
     [phone, weekStart, wamid, error],
   );
 }
 
+/** sent_at = entrega SEM erro; com erro, fica nulo e o erro fica gravado. */
 export async function recordSent(
   pool: Pool,
   phone: string,
@@ -157,18 +179,20 @@ export async function recordSent(
 ): Promise<void> {
   await pool.query(
     `/* wr:sent */ UPDATE weekly_report_deliveries
-        SET sent_at = now(), sent_count = $3, error = $4
+        SET sent_at = CASE WHEN $4::text IS NULL THEN now() ELSE NULL END,
+            sent_count = $3, error = $4::text
       WHERE phone = $1 AND week_start = $2::date`,
     [phone, weekStart, count, error],
   );
 }
 
-/** Telefones com linha de entrega da semana ainda sem convite enviado. */
+/** Telefones com linha de entrega da semana ainda sem convite enviado (abaixo do teto de tentativas). */
 export async function pendingInvites(pool: Pool, weekStart: string): Promise<string[]> {
   const { rows } = await pool.query<{ phone: string }>(
     `/* wr:pending */ SELECT phone FROM weekly_report_deliveries
-      WHERE week_start = $1::date AND invite_sent_at IS NULL ORDER BY phone`,
-    [weekStart],
+      WHERE week_start = $1::date AND invite_sent_at IS NULL AND invite_attempts < $2
+      ORDER BY phone`,
+    [weekStart, MAX_INVITE_ATTEMPTS],
   );
   return rows.map((r) => r.phone);
 }

@@ -13,8 +13,12 @@ import { isOwnDownNotice } from './down-notify.js';
  * todo template (inclusive de terceiros) como conversa.
  */
 
-/** templateId dos nossos templates aprovados: aviso_operacional_v1, conexao_whatsapp_caiu_v2. */
-export const OWN_TEMPLATE_IDS: readonly string[] = ['1896879847947648', '1620869592995276'];
+/**
+ * templateId dos nossos templates: aviso_operacional_v1, conexao_whatsapp_caiu_v2 e
+ * relatorios_semanais_v1 (convite do relatório semanal — 1799958827928287, ainda
+ * PENDING na Meta em 2026-11-30).
+ */
+export const OWN_TEMPLATE_IDS: readonly string[] = ['1896879847947648', '1620869592995276', '1799958827928287'];
 
 /** "Teste de conexão do WhatsApp <nome> (...)" + "Código XXXX." — corpo da sonda. */
 const PROBE_RE = /Teste de conexão do WhatsApp[\s\S]*?Código ([A-Z2-9]{4})\./;

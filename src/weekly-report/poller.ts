@@ -5,9 +5,12 @@
  * segunda seguinte às 08:00 SP (depois da coleta das 03:00 do painel). A cada tick
  * (15 min) lista os workspaces com destinatário (painel) sem relatório 'ok' da
  * semana e gera um por vez; 'failed' volta a ser tentado depois de 1h (sem teto,
- * como o weekly-context). Nada é enviado aqui (convites ficam no W6).
+ * como o weekly-context). Com WEEKLY_REPORT_MODE='auto', o mesmo tick manda os
+ * convites (delivery.ts:runInviteTick); em 'dry-run' só gera.
  */
 import type { Pool } from 'pg';
+import { config } from '../config.js';
+import { defaultDeliveryDeps, runInviteTick, weeklyReportSenderId } from './delivery.js';
 import { addDays } from '../weekly-context/core.js';
 import { reportWeek, type ReportWeek } from './core.js';
 import { listReportsForWeek, type WeeklyReportRow } from './db.js';
@@ -76,6 +79,15 @@ export function startWeeklyReportPoller(pool: Pool, deps: WeeklyReportDeps): Nod
     try {
       const n = await runWeeklyReportTick(tickDeps);
       if (n > 0) deps.log?.info({ generated: n }, 'weekly-report: tick');
+      if (config.WEEKLY_REPORT_MODE === 'auto') {
+        const sender = weeklyReportSenderId();
+        if (!sender || !config.WHATSAPP_CLOUD_ACCESS_TOKEN) {
+          deps.log?.warn({ sender: Boolean(sender) }, 'weekly-report: convites NÃO enviados — número Cloud não configurado');
+        } else {
+          const invited = await runInviteTick(defaultDeliveryDeps(pool, sender, deps.log), new Date());
+          if (invited > 0) deps.log?.info({ invited }, 'weekly-report: convites enviados');
+        }
+      }
     } catch (err) {
       deps.log?.warn({ err: (err as Error).message }, 'weekly-report: tick falhou');
     } finally {

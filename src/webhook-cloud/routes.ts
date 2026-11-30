@@ -13,6 +13,8 @@ import { parseCommand, dispatchCommand } from '../commands/registry.js';
 import { resolveByWhatsapp } from '../commands/identity.js';
 import { sendCloudText } from './send.js';
 import { recordCloudStatuses } from '../whatsapp/connection-probe-store.js';
+import { WEEKLY_REPORT_BUTTON_PAYLOAD_PREFIX } from './templates.js';
+import { defaultDeliveryDeps, handleWeeklyReportButton } from '../weekly-report/delivery.js';
 
 /**
  * Rotas do webhook WhatsApp Cloud API (Meta).
@@ -117,6 +119,30 @@ export async function registerWebhookCloudRoutes(app: FastifyInstance) {
     const results: Array<{ inbox_id: number; duplicate: boolean; trigger_queued?: boolean; trigger_error?: string | null }> = [];
 
     for (const msg of parsed) {
+      // Toque em "Receber relatórios" (convite do relatório semanal): claim inline,
+      // envio agendado (a Meta reenvia o evento se o 200 demora). Nunca entra em
+      // inbox/trigger — nem com o modo 'off', em que só é descartado.
+      if (msg.buttonPayload?.startsWith(WEEKLY_REPORT_BUTTON_PAYLOAD_PREFIX)) {
+        if (config.WEEKLY_REPORT_MODE !== 'off') {
+          try {
+            const deps = {
+              ...defaultDeliveryDeps(pool, msg.phoneNumberId, req.log),
+              schedule: (fn: () => Promise<void>) => {
+                setImmediate(() => {
+                  fn().catch((err) => req.log.warn({ err: (err as Error).message }, 'weekly-report: entrega lançou'));
+                });
+              },
+            };
+            const r = await handleWeeklyReportButton(deps, msg.identifier, msg.buttonPayload);
+            req.log.info({ result: r, phoneTail: msg.identifier.slice(-4) }, 'weekly-report: toque no botão');
+          } catch (err) {
+            req.log.warn({ err: (err as Error).message }, 'weekly-report: toque no botão falhou');
+          }
+        }
+        results.push({ inbox_id: -1, duplicate: false });
+        continue;
+      }
+
       const agentCfg = config.AGENT_TOKENS_JSON[msg.agent];
       if (!agentCfg) {
         req.log.warn({ agent: msg.agent, phoneNumberId: msg.phoneNumberId }, 'cloud webhook: agente desconhecido');

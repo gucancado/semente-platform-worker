@@ -2,11 +2,15 @@
  * src/cli/weekly-report.ts
  *
  * Gera o relatório semanal com o MESMO generateWeeklyReport do poller e imprime
- * mensagem, pontos para conferir e custo. Não envia nada.
+ * mensagem, pontos para conferir e custo. Não envia nada — exceto com --send-invite.
  *
  * Uso:
  *   node dist/cli/weekly-report.js --workspace=<id> [--week=YYYY-MM-DD] [--dry-run]
  *   node dist/cli/weekly-report.js --all [--week=YYYY-MM-DD] [--dry-run]
+ *   node dist/cli/weekly-report.js --send-invite --to=<5531...>
+ *
+ * --send-invite = manda já o convite da semana pronta mais recente a esse número
+ *   (cria a linha de entrega), sem esperar o poller e independente do modo.
  *
  * --week = segunda-feira de início (default: última semana fechada).
  * --dry-run = gera e imprime sem gravar em weekly_reports (o custo da IA é real).
@@ -16,6 +20,8 @@ import { pool } from '../db.js';
 import { buildWeeklyReportLlm } from '../llm/tasks.js';
 import { reportWeek } from '../weekly-report/core.js';
 import { fetchRecipients } from '../weekly-report/panel-client.js';
+import { defaultDeliveryDeps, sendWeeklyInvite, weeklyReportSenderId } from '../weekly-report/delivery.js';
+import { ensureDelivery, latestReadyWeek } from '../weekly-report/db.js';
 import { defaultWeeklyReportDeps, generateWeeklyReport } from '../weekly-report/service.js';
 import { weekFromStart } from '../weekly-report/whatsapp-week.js';
 
@@ -31,7 +37,21 @@ const log = {
   warn: (o: unknown, m?: string) => console.warn(m ?? '', JSON.stringify(o)),
 };
 
+async function sendInvite(): Promise<void> {
+  const to = (flag('to') ?? '').replace(/\D+/g, '');
+  if (!/^\d{12,13}$/.test(to)) throw new Error('use --send-invite --to=<5531...> (DDI + número)');
+  const sender = weeklyReportSenderId();
+  if (!sender || !config.WHATSAPP_CLOUD_ACCESS_TOKEN) throw new Error('número Cloud não configurado');
+  const week = await latestReadyWeek(pool);
+  if (!week) throw new Error('nenhuma semana com relatório ok');
+  await ensureDelivery(pool, to, week);
+  const ok = await sendWeeklyInvite(defaultDeliveryDeps(pool, sender, log), to, week);
+  console.log(`convite da semana ${week} para ${to}: ${ok ? 'enviado' : 'FALHOU (ver invite_error)'}`);
+  if (!ok) process.exitCode = 1;
+}
+
 async function main(): Promise<void> {
+  if (flag('send-invite') !== undefined) return sendInvite();
   const dryRun = flag('dry-run') !== undefined;
   const all = flag('all') !== undefined;
   const workspace = flag('workspace');
