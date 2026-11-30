@@ -38,3 +38,10 @@ export function buildWeeklyContextLlm(cfg: Cfg = config): TextLlm | null {
   if (!key) return null;
   return createTextLlm('weekly-context', cfg.WEEKLY_CONTEXT_PROVIDER, cfg.WEEKLY_CONTEXT_MODEL, cfg);
 }
+
+/** Texto da IA do relatório semanal por WhatsApp. null = chave do provedor ausente. */
+export function buildWeeklyReportLlm(cfg: Cfg = config): TextLlm | null {
+  const key = cfg.WEEKLY_REPORT_PROVIDER === 'anthropic' ? cfg.ANTHROPIC_API_KEY : cfg.OPENAI_API_KEY;
+  if (!key) return null;
+  return createTextLlm('weekly-report', cfg.WEEKLY_REPORT_PROVIDER, cfg.WEEKLY_REPORT_MODEL, cfg);
+}

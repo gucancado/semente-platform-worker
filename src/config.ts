@@ -320,6 +320,13 @@ const EnvSchema = z.object({
   WEEKLY_CONTEXT_PROVIDER: z.enum(['anthropic', 'openai']).default('anthropic'),
   WEEKLY_CONTEXT_MODEL: z.string().default('claude-sonnet-5-5'),
   WEEKLY_CONTEXT_EFFORT: z.enum(['low', 'medium', 'high']).default('medium'),
+  // ── Relatório semanal por WhatsApp (src/weekly-report) ──
+  // 'dry-run' gera e guarda sem enviar; 'auto' envia. TEST_TO redireciona o envio a um número de teste.
+  WEEKLY_REPORT_MODE: z.enum(['off', 'dry-run', 'auto']).default('off'),
+  WEEKLY_REPORT_PROVIDER: z.enum(['anthropic', 'openai']).default('anthropic'),
+  WEEKLY_REPORT_MODEL: z.string().default('claude-sonnet-5-5'),
+  WEEKLY_REPORT_EFFORT: z.enum(['low', 'medium', 'high']).default('medium'),
+  WEEKLY_REPORT_TEST_TO: z.string().regex(/^\d{12,13}$/).optional(),
   // ── Áudio da reunião: copia a gravação do bot da Vexa pro R2 (src/meetings-audio) ──
   // Nasce 'off'. 'auto' exige coleta de reuniões ligada (VEXA_*) + R2 + ffmpeg na imagem.
   MEETINGS_AUDIO_MODE: z.enum(['off', 'auto']).default('off'),
