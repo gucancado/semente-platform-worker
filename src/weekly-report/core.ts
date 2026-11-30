@@ -1,0 +1,241 @@
+// Relatório semanal por WhatsApp: montagem da mensagem e pontos para conferir (código puro).
+// O código monta a mensagem a partir de números; a IA só fornece trechos de texto (AiText).
+import { addDays, saoPauloParts } from '../weekly-context/core.js';
+import type {
+  AiText, ConvValue, PlatformReport, PlatformWeek, WeeklyReportNumbers, WhatsappWeek,
+} from './types.js';
+
+export type { AiText, WhatsappWeek } from './types.js';
+
+export type ReportWeek = {
+  weekStart: string; since: string; until: string; prevSince: string; prevUntil: string; label: string;
+};
+
+/** Última semana FECHADA (segunda a domingo, dia civil de São Paulo). */
+export function reportWeek(now: Date): ReportWeek {
+  const { day, dow } = saoPauloParts(now);
+  const thisMonday = addDays(day, -((dow + 6) % 7));
+  const since = addDays(thisMonday, -7);
+  const until = addDays(since, 6);
+  const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+  return {
+    weekStart: since, since, until,
+    prevSince: addDays(since, -7), prevUntil: addDays(since, -1),
+    label: `${dm(since)} a ${dm(until)}`,
+  };
+}
+
+function fixed(n: number, digits: number): string {
+  const [int = '0', dec] = Math.abs(n).toFixed(digits).split('.');
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return dec ? `${grouped},${dec}` : grouped;
+}
+
+export function fmtPct(cur: number, prev: number): string {
+  if (prev === 0) return cur > 0 ? 'novo' : '0,0%';
+  const pct = ((cur - prev) / prev) * 100;
+  const body = fixed(pct, 1);
+  if (body === '0,0') return '0,0%';
+  return `${pct > 0 ? '+' : '-'}${body}%`;
+}
+
+export const fmtBRL = (n: number): string => `${n < 0 ? '-' : ''}R$ ${fixed(n, 2)}`;
+export const fmtInt = (n: number): string => `${n < 0 ? '-' : ''}${fixed(Math.round(n), 0)}`;
+const fmtDec1 = (n: number): string => fixed(n, 1);
+
+/** "Cadastros" -> "cadastro"; "Contatos pelo site" -> "contato pelo site". */
+export function singularLabel(label: string): string {
+  const words = label.trim().toLowerCase().split(/\s+/);
+  const i = words.length > 1 ? 0 : words.length - 1;
+  const w = words[i] ?? '';
+  if (w.length > 2 && w.endsWith('s')) words[i] = w.slice(0, -1);
+  return words.join(' ');
+}
+
+const platLabel = (p: 'meta' | 'google') => (p === 'meta' ? 'Meta' : 'Google');
+
+function findPrev(prev: PlatformWeek, c: ConvValue): ConvValue | undefined {
+  return prev.conversions.find((p) => p.actionType === c.actionType && p.label === c.label)
+    ?? prev.conversions.find((p) => p.label === c.label);
+}
+
+function convLine(c: ConvValue, prev: PlatformWeek, round: boolean, withCostVar: boolean): string {
+  const p = findPrev(prev, c);
+  const val = round ? Math.round(c.value) : c.value;
+  const pval = p ? (round ? Math.round(p.value) : p.value) : 0;
+  const cost = c.value > 0 ? c.spendBasis / c.value : null;
+  const prevCost = p && p.value > 0 ? p.spendBasis / p.value : null;
+  const costTxt = cost === null ? '—' : fmtBRL(cost);
+  const costVar = withCostVar && cost !== null && prevCost !== null ? ` (${fmtPct(cost, prevCost)})` : '';
+  return `${c.label}: ${fmtInt(val)} (${fmtPct(val, pval)}), custo por ${singularLabel(c.label)}: ${costTxt}${costVar}`;
+}
+
+function revenueLine(cur: PlatformWeek, prev: PlatformWeek): string | null {
+  if (cur.revenue === null) return null;
+  const pr = prev.revenue ?? 0;
+  let line = `Receita ${fmtBRL(cur.revenue)} (${fmtPct(cur.revenue, pr)})`;
+  if (cur.spend > 0) {
+    line += ` | ROAS ${fmtDec1(cur.revenue / cur.spend)}x`;
+    if (prev.revenue !== null && prev.spend > 0) line += ` (antes ${fmtDec1(prev.revenue / prev.spend)}x)`;
+  }
+  return line;
+}
+
+function metaBlock(n: WeeklyReportNumbers, r: PlatformReport, ai: AiText): string {
+  const c = r.current;
+  const p = r.previous;
+  const lines = ['*Meta Ads*', `Investimento: ${fmtBRL(c.spend)} (${fmtPct(c.spend, p.spend)})`];
+  const reach = r.graph?.reach ?? null;
+  const impr = `Impressões: ${fmtInt(c.impressions)} (${fmtPct(c.impressions, p.impressions)})`;
+  if (reach !== null) {
+    const pr = r.graph?.prevReach ?? null;
+    lines.push(`Alcance: ${fmtInt(reach)} pessoas${pr !== null ? ` (${fmtPct(reach, pr)})` : ''} | ${impr}`);
+  } else {
+    lines.push(impr);
+  }
+  if (c.linkClicks !== null) {
+    lines.push(`Cliques no link: ${fmtInt(c.linkClicks)} (${fmtPct(c.linkClicks, p.linkClicks ?? 0)})`);
+  }
+  for (const cv of c.conversions) lines.push(convLine(cv, p, false, true));
+  if (c.messagingConversations !== null) {
+    lines.push(`Conversas iniciadas no WhatsApp: ${fmtInt(c.messagingConversations)} (${fmtPct(c.messagingConversations, p.messagingConversations ?? 0)})`);
+  }
+  if (n.config.meta?.ecommerce) {
+    const rev = revenueLine(c, p);
+    if (rev) lines.push(rev);
+  }
+  if (n.config.meta?.showAddToCart && c.addToCart !== null) {
+    lines.push(`Adições ao carrinho: ${fmtInt(c.addToCart)} (${fmtPct(c.addToCart, p.addToCart ?? 0)})`);
+  }
+  for (const d of ai.destaquesMeta.slice(0, 4)) lines.push(`- ${d}`);
+  return lines.join('\n');
+}
+
+function googleBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
+  const c = r.current;
+  const p = r.previous;
+  const lines = [
+    '*Google Ads*',
+    `Investimento: ${fmtBRL(c.spend)} (${fmtPct(c.spend, p.spend)})`,
+    `Impressões: ${fmtInt(c.impressions)} (${fmtPct(c.impressions, p.impressions)})`,
+    `Cliques: ${fmtInt(c.clicks)} (${fmtPct(c.clicks, p.clicks)})`,
+  ];
+  for (const cv of c.conversions) lines.push(convLine(cv, p, true, false));
+  if (n.config.google?.ecommerce) {
+    const rev = revenueLine(c, p);
+    if (rev) lines.push(rev);
+  }
+  if (c.conversions.length > 0) {
+    lines.push('O Google registra vendas com atraso, os números da semana ainda podem subir.');
+  }
+  return lines.join('\n');
+}
+
+function whatsappBlock(wa: WhatsappWeek): string {
+  const lines = [
+    '*WhatsApp*',
+    `${fmtInt(wa.current.newConversations)} conversas novas (${fmtPct(wa.current.newConversations, wa.previous.newConversations)}), ${fmtInt(wa.current.leads)} leads, ${fmtInt(wa.current.qualified)} qualificados e ${fmtInt(wa.current.won)} fechados.`,
+  ];
+  if (wa.topTags.length > 0) lines.push(`Mais procurados: ${wa.topTags.join(', ')}.`);
+  return lines.join('\n');
+}
+
+function summaryBlock(n: WeeklyReportNumbers, ai: AiText): string {
+  const cur = (n.meta?.current.spend ?? 0) + (n.google?.current.spend ?? 0);
+  const prev = (n.meta?.previous.spend ?? 0) + (n.google?.previous.spend ?? 0);
+  const lines = ['*Resumo geral*', `Investimento total: ${fmtBRL(cur)} (${fmtPct(cur, prev)})`];
+
+  // Soma só conversões de mesmo rótulo (mesmo tipo de resultado); tipos diferentes ficam em linhas separadas.
+  const byLabel = new Map<string, { label: string; value: number }>();
+  const add = (r: PlatformReport | null, round: boolean) => {
+    for (const c of r?.current.conversions ?? []) {
+      const key = c.label.trim().toLowerCase();
+      const v = round ? Math.round(c.value) : c.value;
+      const e = byLabel.get(key);
+      if (e) e.value += v; else byLabel.set(key, { label: c.label, value: v });
+    }
+  };
+  add(n.meta, false);
+  add(n.google, true);
+  for (const e of byLabel.values()) lines.push(`${e.label}: ${fmtInt(e.value)}`);
+
+  const msg = n.meta?.current.messagingConversations ?? null;
+  const hasConversasLabel = [...byLabel.keys()].some((k) => k.startsWith('conversas'));
+  if (msg !== null && !hasConversasLabel) lines.push(`Conversas iniciadas no WhatsApp: ${fmtInt(msg)}`);
+  if (n.config.sumSiteContactAndConversations) {
+    const first = n.meta?.current.conversions[0];
+    if (first && msg !== null) lines.push(`Contatos (site + conversas): ${fmtInt(first.value + msg)}`);
+  }
+  if (ai.leitura.trim()) lines.push(ai.leitura.trim());
+  if (ai.pergunta.trim()) lines.push(ai.pergunta.trim());
+  return lines.join('\n');
+}
+
+export function buildClientMessage(n: WeeklyReportNumbers, wa: WhatsappWeek | null, ai: AiText, week: ReportWeek): string {
+  const name = n.config.contactName?.trim();
+  const blocks = [`Oi, ${name ? name : 'pessoal'}! Resumo da semana (${week.label})`];
+  if (n.meta) blocks.push(metaBlock(n, n.meta, ai));
+  if (n.google) blocks.push(googleBlock(n, n.google));
+  if (wa) blocks.push(whatsappBlock(wa));
+  blocks.push(summaryBlock(n, ai));
+  return blocks.map((b) => b.split('\n').map((l) => l.trimEnd()).join('\n')).join('\n\n');
+}
+
+const DIVERGENCE = 0.01;
+
+export function computeChecks(n: WeeklyReportNumbers, wa: WhatsappWeek | null): string[] {
+  const out: string[] = [];
+
+  for (const b of n.balances) {
+    if (b.runwayDays !== null && b.runwayDays < 5) {
+      const p = b.platform === 'meta_ads' ? 'Meta' : 'Google';
+      out.push(`${p}: saldo dura ${b.runwayDays} ${b.runwayDays === 1 ? 'dia' : 'dias'}, pedir recarga`);
+    }
+  }
+
+  for (const key of ['meta', 'google'] as const) {
+    const r = n[key];
+    if (!r) continue;
+    const p = platLabel(key);
+
+    if (key === 'meta') {
+      if (r.graphError) out.push(`Meta: conferência pela API falhou (${r.graphError})`);
+      else if (r.graph) {
+        const panel = r.current.spend;
+        const diverge = panel > 0 ? Math.abs(r.graph.spend - panel) / panel > DIVERGENCE : r.graph.spend > 0;
+        if (diverge) out.push(`Meta: investimento da API (${fmtBRL(r.graph.spend)}) diverge do painel (${fmtBRL(panel)})`);
+      }
+    }
+
+    const main = r.current.conversions[0];
+    if (main && main.value === 0 && r.current.spend > 0) {
+      out.push(`${p}: ${main.label} zerada com ${fmtBRL(r.current.spend)} investidos`);
+    }
+
+    const prevSpend = r.previous.spend;
+    const stable = prevSpend > 0 && Math.abs(r.current.spend - prevSpend) / prevSpend <= 0.2;
+    if (stable) {
+      for (const c of r.current.conversions) {
+        const pv = findPrev(r.previous, c)?.value;
+        if (pv === undefined) continue;
+        const jump = pv >= 3 && c.value >= 2 * pv;
+        const drop = pv >= 5 && c.value <= 0.4 * pv && c.value > 0;
+        if (jump || drop) {
+          out.push(`${p}: ${c.label} atípico (de ${fmtInt(pv)} para ${fmtInt(c.value)} com investimento estável)`);
+        }
+      }
+    }
+  }
+
+  if (wa && !wa.connected) {
+    const down = wa.numbers.filter((x) => !x.connected);
+    if (down.length === 0) out.push('WhatsApp: número desconectado, pedir reconexão');
+    for (const x of down) out.push(`WhatsApp: número ${x.label} desconectado, pedir reconexão`);
+  } else if (wa) {
+    for (const x of wa.numbers.filter((y) => !y.connected)) {
+      out.push(`WhatsApp: número ${x.label} desconectado, pedir reconexão`);
+    }
+  }
+
+  return out;
+}
