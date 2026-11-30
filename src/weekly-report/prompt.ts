@@ -61,7 +61,7 @@ function platformText(title: string, r: PlatformReport): string {
     for (const k of r.campaigns) {
       const res = k.conversions.map(convText).join('; ') || 'sem conversões';
       const msg = k.messagingConversations !== null ? `; conversas iniciadas: ${fmtInt(k.messagingConversations)}` : '';
-      const obj = isAwarenessObjective(k.objective)
+      const obj = isAwarenessObjective(k.objective) && !(k.messagingConversations && k.messagingConversations > 0)
         ? ` (objetivo: alcance${k.reach ? `; ${fmtInt(k.reach)} pessoas alcançadas` : ''})`
         : '';
       lines.push(`- ${k.name}${obj}: investimento ${fmtBRL(k.spend)}; ${res}${msg}`);

@@ -45,6 +45,12 @@ test('singularLabel', () => {
   assert.equal(singularLabel('Cadastros'), 'cadastro');
   assert.equal(singularLabel('Vendas'), 'venda');
   assert.equal(singularLabel('Contatos pelo site'), 'contato pelo site');
+  assert.equal(singularLabel('Inscrições'), 'inscrição');
+  assert.equal(singularLabel('Ligações'), 'ligação');
+  assert.equal(singularLabel('Conversas iniciadas'), 'conversa iniciada');
+  assert.equal(singularLabel('Formulários enviados'), 'formulário enviado');
+  assert.equal(singularLabel('Contatos via WhatsApp do site'), 'contato via whatsapp do site');
+  assert.equal(singularLabel('Vendas no site'), 'venda no site');
 });
 
 test('mensagem: saudação, seções omitidas, sem emoji', () => {
@@ -231,4 +237,10 @@ test('plural: 1 cadastro, 1 conversa nova, 1 lead', () => {
   const wa = { connected: true, numbers: [], current: { newConversations: 1, leads: 1, qualified: 0, won: 1 }, previous: { newConversations: 2 }, topTags: [] };
   const m = buildClientMessage(n, wa, ai, week);
   assert.match(m, /1 conversa nova \(-50,0%\), 1 lead, 0 qualificados e 1 fechado\./);
+});
+
+test('campanha de WhatsApp (objetivo engajamento) sem a conversão configurada mostra as conversas, não alcance', () => {
+  const n = base();
+  n.meta!.campaigns = [{ ...camp('Wpp NOVA', 55, 0, 11), objective: 'OUTCOME_ENGAGEMENT', reach: 1593 }];
+  assert.deepEqual(metaCampaignLines(n, n.meta!), ['- Wpp NOVA: 11 conversas iniciadas no WhatsApp a R$ 5,00 cada']);
 });

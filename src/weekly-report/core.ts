@@ -47,11 +47,22 @@ const fmtDec1 = (n: number): string => fixed(n, 1);
 const varOrEmpty = (cur: number, prev: number | null): string => (prev === null ? '' : ` (${fmtPct(cur, prev)})`);
 
 /** "Cadastros" -> "cadastro"; "Contatos pelo site" -> "contato pelo site". */
+// Palavras que encerram o trecho a singularizar ("contatos PELO site", "vendas NO site").
+const CONNECTORS = new Set(['de', 'do', 'da', 'dos', 'das', 'no', 'na', 'nos', 'nas', 'pelo', 'pela', 'via', 'em', 'por', 'com', 'para']);
+
+function singularWord(w: string): string {
+  if (w.length <= 2 || !w.endsWith('s')) return w;
+  if (w.endsWith('ões')) return `${w.slice(0, -3)}ão`;
+  return w.slice(0, -1);
+}
+
+/** "Conversas iniciadas" → "conversa iniciada"; "Inscrições" → "inscrição"; "Contatos pelo site" → "contato pelo site". */
 export function singularLabel(label: string): string {
   const words = label.trim().toLowerCase().split(/\s+/);
-  const i = words.length > 1 ? 0 : words.length - 1;
-  const w = words[i] ?? '';
-  if (w.length > 2 && w.endsWith('s')) words[i] = w.slice(0, -1);
+  for (let i = 0; i < words.length; i++) {
+    if (CONNECTORS.has(words[i]!)) break;
+    words[i] = singularWord(words[i]!);
+  }
   return words.join(' ');
 }
 
@@ -126,6 +137,10 @@ export function metaCampaignLines(n: WeeklyReportNumbers, r: PlatformReport): st
         ? (k.conversions.find((c) => c.actionType === cfg.actionType && c.label === cfg.label)
           ?? k.conversions.find((c) => c.label === cfg.label))?.value ?? 0
         : k.messagingConversations ?? 0;
+      const msgs = k.messagingConversations ?? 0;
+      if (value <= 0 && cfg && msgs > 0) {
+        return `- ${k.name}: ${plural(msgs, 'conversa iniciada', 'conversas iniciadas')} no WhatsApp a ${fmtBRL(k.spend / msgs)} cada`;
+      }
       if (value <= 0 && isAwarenessObjective(k.objective)) return awarenessLine(k);
       if (value <= 0) return `- ${k.name}: ${fmtBRL(k.spend)} investidos, sem ${label}`;
       return `- ${k.name}: ${fmtInt(value)} ${value === 1 ? singularLabel(label) : label} a ${fmtBRL(k.spend / value)} cada`;
