@@ -207,3 +207,28 @@ test('resumo geral: rótulo idêntico entre plataformas soma numa linha', () => 
   assert.match(resumo, /^Cadastros: 24$/m);
   assert.match(resumo, /^Conversas iniciadas no WhatsApp: 8$/m);
 });
+
+test('campanha de alcance sem conversão é julgada pelo alcance, não por "sem vendas"', () => {
+  const n = base();
+  n.meta!.campaigns = [
+    { ...camp('Alcance BH', 200, 0), objective: 'OUTCOME_AWARENESS', reach: 40000, impressions: 90000 },
+    { ...camp('Alcance sem reach', 100, 0), objective: 'REACH', reach: null, impressions: 50000 },
+    { ...camp('Vendas', 150, 0), objective: 'OUTCOME_SALES', reach: 1000, impressions: 2000 },
+    { ...camp('Alcance que converteu', 90, 3), objective: 'OUTCOME_AWARENESS', reach: 9000 },
+  ];
+  assert.deepEqual(metaCampaignLines(n, n.meta!), [
+    '- Alcance BH: 40.000 pessoas alcançadas com R$ 200,00 (R$ 5,00 por mil pessoas)',
+    '- Vendas: R$ 150,00 investidos, sem cadastros',
+    '- Alcance sem reach: 50.000 impressões com R$ 100,00 (R$ 2,00 por mil)',
+    '- Alcance que converteu: 3 cadastros a R$ 30,00 cada',
+  ]);
+});
+
+test('plural: 1 cadastro, 1 conversa nova, 1 lead', () => {
+  const n = base();
+  n.meta!.campaigns = [camp('Uma', 40, 1)];
+  assert.deepEqual(metaCampaignLines(n, n.meta!), ['- Uma: 1 cadastro a R$ 40,00 cada']);
+  const wa = { connected: true, numbers: [], current: { newConversations: 1, leads: 1, qualified: 0, won: 1 }, previous: { newConversations: 2 }, topTags: [] };
+  const m = buildClientMessage(n, wa, ai, week);
+  assert.match(m, /1 conversa nova \(-50,0%\), 1 lead, 0 qualificados e 1 fechado\./);
+});

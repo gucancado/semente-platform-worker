@@ -76,3 +76,22 @@ test('prompt: sem contexto, reuniões, WhatsApp nem Google, diz que não há', (
   assert.match(user, /sem dados de WhatsApp/i);
   assert.doesNotMatch(user, /Google Ads/);
 });
+
+test('leitura é cortada em 4 frases; ponto de milhar não conta como fim de frase', () => {
+  const longa = 'Investimos R$ 1.234,56 na semana. Subiu. Caiu. Ficou. Sobrou esta.';
+  const r = parseAiText(JSON.stringify({ leitura: longa, pergunta: 'Ok?', pontosExtras: [] }));
+  assert.equal(r?.leitura, 'Investimos R$ 1.234,56 na semana. Subiu. Caiu. Ficou.');
+});
+
+test('prompt marca campanha de alcance', () => {
+  const n = {
+    workspaceId: 'w', clientName: 'C', config: { meta: { conversions: [] } }, recipients: [], google: null, balances: [],
+    meta: {
+      current: week(100, 0), previous: week(100, 0), graph: null, graphError: null,
+      campaigns: [{ name: 'Topo', spend: 100, conversions: [], messagingConversations: null, revenue: null, objective: 'OUTCOME_AWARENESS', reach: 5000 }],
+    },
+  } as unknown as WeeklyReportNumbers;
+  const { user, system } = buildWeeklyReportPrompt(n, null, [], null);
+  assert.match(user, /- Topo \(objetivo: alcance; 5\.000 pessoas alcançadas\): investimento/);
+  assert.match(system, /objetivo: alcance/);
+});

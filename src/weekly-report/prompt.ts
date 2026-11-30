@@ -1,7 +1,7 @@
 // Relatório semanal por WhatsApp: prompt e leitura do texto da IA (código puro).
 // O código monta a mensagem a partir de números; a IA devolve só trechos de texto (AiText).
 import {
-  fmtBRL, fmtInt, fmtPct, singularLabel, type AiText, type WhatsappWeek,
+  fmtBRL, fmtInt, fmtPct, isAwarenessObjective, singularLabel, type AiText, type WhatsappWeek,
 } from './core.js';
 import type { ConvValue, PlatformReport, PlatformWeek, WeeklyReportNumbers } from './types.js';
 
@@ -11,7 +11,7 @@ Responda SOMENTE com um JSON válido, sem texto antes ou depois e sem markdown, 
 {"leitura": string, "pergunta": string, "pontosExtras": string[]}
 
 Campos (os destaques por campanha são montados pelo código; não escreva lista de campanhas):
-- leitura: de 2 a 4 frases em tom de conversa com o cliente: o que mudou na semana contra a anterior, a causa provável e o próximo passo.
+- leitura: de 2 a 3 frases curtas (no máximo 60 palavras) em tom de conversa com o cliente: o que mudou na semana contra a anterior, a causa provável e o próximo passo.
 - pergunta: UMA pergunta curta ao cliente, útil para a próxima semana (por exemplo sobre qualidade dos contatos, promoção, sazonalidade ou disponibilidade de agenda).
 - pontosExtras: de 0 a 5 suspeitas ou pontos para conferir INTERNAMENTE antes de enviar (o cliente não vê), por exemplo disparo ativo contado como contato, queda ou salto atípico, conversão zerada com investimento, divergência entre fontes.
 
@@ -21,6 +21,7 @@ Regras:
 - Não mencione verificações internas, saldo, recarga, alertas ou problemas de conexão na leitura nem na pergunta; isso vai só em pontosExtras.
 - Se os dados forem escassos ou a semana não tiver nada relevante, diga isso com honestidade em vez de forçar uma conclusão.
 - O Google registra vendas com atraso, então números do Google da semana ainda podem subir; não trate queda recente do Google como definitiva.
+- Campanha marcada como (objetivo: alcance) não busca conversão: julgue pelo alcance e pela frequência, nunca como "sem vendas" ou "sem resultado".
 - Não presuma gênero do cliente.`;
 
 function convText(c: ConvValue): string {
@@ -60,7 +61,10 @@ function platformText(title: string, r: PlatformReport): string {
     for (const k of r.campaigns) {
       const res = k.conversions.map(convText).join('; ') || 'sem conversões';
       const msg = k.messagingConversations !== null ? `; conversas iniciadas: ${fmtInt(k.messagingConversations)}` : '';
-      lines.push(`- ${k.name}: investimento ${fmtBRL(k.spend)}; ${res}${msg}`);
+      const obj = isAwarenessObjective(k.objective)
+        ? ` (objetivo: alcance${k.reach ? `; ${fmtInt(k.reach)} pessoas alcançadas` : ''})`
+        : '';
+      lines.push(`- ${k.name}${obj}: investimento ${fmtBRL(k.spend)}; ${res}${msg}`);
     }
   }
   return lines.join('\n');
@@ -95,6 +99,16 @@ export function buildWeeklyReportPrompt(
 
 const EMOJI = /\p{Extended_Pictographic}/u;
 
+const MAX_LEITURA_SENTENCES = 4;
+
+/** Corta no fim da N-ésima frase: a leitura do relatório não pode virar parágrafo longo. */
+export function capSentences(text: string, max: number): string {
+  // Fim de frase = pontuação seguida de espaço: "R$ 1.234,56" não conta como fim.
+  const parts = text.split(/(?<=[.!?])\s+/);
+  if (parts.length <= max) return text;
+  return parts.slice(0, max).join(' ').trim();
+}
+
 function strList(v: unknown, cap: number): string[] | null {
   if (!Array.isArray(v)) return null;
   const out: string[] = [];
@@ -121,7 +135,7 @@ export function parseAiText(raw: string): AiText | null {
   const pontosExtras = strList(o.pontosExtras ?? [], 5);
   if (!pontosExtras) return null;
   if (typeof o.leitura !== 'string' || typeof o.pergunta !== 'string') return null;
-  const leitura = o.leitura.trim();
+  const leitura = capSentences(o.leitura.trim(), MAX_LEITURA_SENTENCES);
   const pergunta = o.pergunta.trim();
   if (!leitura || !pergunta) return null;
   if ([leitura, pergunta].some((x) => EMOJI.test(x))) return null;

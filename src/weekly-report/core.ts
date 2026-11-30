@@ -2,7 +2,7 @@
 // O código monta a mensagem a partir de números; a IA só fornece trechos de texto (AiText).
 import { addDays, saoPauloParts } from '../weekly-context/core.js';
 import type {
-  AiText, ConvValue, PlatformReport, PlatformWeek, WeeklyReportNumbers, WhatsappWeek,
+  AiText, CampaignWeek, ConvValue, PlatformReport, PlatformWeek, WeeklyReportNumbers, WhatsappWeek,
 } from './types.js';
 
 export type { AiText, WhatsappWeek } from './types.js';
@@ -85,6 +85,30 @@ function revenueLine(cur: PlatformWeek, prev: PlatformWeek): string | null {
 
 const MAX_META_CAMPAIGN_LINES = 4;
 
+// Objetivos da Meta em que a campanha não busca conversão: julgar por alcance, não por "sem vendas".
+const AWARENESS_OBJECTIVES = new Set([
+  'OUTCOME_AWARENESS', 'BRAND_AWARENESS', 'REACH', 'VIDEO_VIEWS', 'OUTCOME_ENGAGEMENT', 'POST_ENGAGEMENT', 'PAGE_LIKES',
+]);
+
+export function isAwarenessObjective(o: string | null | undefined): boolean {
+  return !!o && AWARENESS_OBJECTIVES.has(o.toUpperCase());
+}
+
+function awarenessLine(k: CampaignWeek): string {
+  if (k.reach && k.reach > 0) {
+    return `- ${k.name}: ${fmtInt(k.reach)} pessoas alcançadas com ${fmtBRL(k.spend)} (${fmtBRL((k.spend / k.reach) * 1000)} por mil pessoas)`;
+  }
+  if (k.impressions && k.impressions > 0) {
+    return `- ${k.name}: ${fmtInt(k.impressions)} impressões com ${fmtBRL(k.spend)} (${fmtBRL((k.spend / k.impressions) * 1000)} por mil)`;
+  }
+  return `- ${k.name}: ${fmtBRL(k.spend)} investidos em alcance`;
+}
+
+/** "1 lead" / "2 leads": escolhe a forma pelo número. */
+export function plural(n: number, one: string, many: string): string {
+  return `${fmtInt(n)} ${n === 1 ? one : many}`;
+}
+
 /**
  * Destaques por campanha da Meta, montados pelo código (a IA não escreve número):
  * até 4 campanhas com investimento, da maior para a menor, pela 1ª conversão
@@ -102,8 +126,9 @@ export function metaCampaignLines(n: WeeklyReportNumbers, r: PlatformReport): st
         ? (k.conversions.find((c) => c.actionType === cfg.actionType && c.label === cfg.label)
           ?? k.conversions.find((c) => c.label === cfg.label))?.value ?? 0
         : k.messagingConversations ?? 0;
+      if (value <= 0 && isAwarenessObjective(k.objective)) return awarenessLine(k);
       if (value <= 0) return `- ${k.name}: ${fmtBRL(k.spend)} investidos, sem ${label}`;
-      return `- ${k.name}: ${fmtInt(value)} ${label} a ${fmtBRL(k.spend / value)} cada`;
+      return `- ${k.name}: ${fmtInt(value)} ${value === 1 ? singularLabel(label) : label} a ${fmtBRL(k.spend / value)} cada`;
     });
 }
 
@@ -160,7 +185,7 @@ function googleBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
 function whatsappBlock(wa: WhatsappWeek): string {
   const lines = [
     '*WhatsApp*',
-    `${fmtInt(wa.current.newConversations)} conversas novas (${fmtPct(wa.current.newConversations, wa.previous.newConversations)}), ${fmtInt(wa.current.leads)} leads, ${fmtInt(wa.current.qualified)} qualificados e ${fmtInt(wa.current.won)} fechados.`,
+    `${plural(wa.current.newConversations, 'conversa nova', 'conversas novas')} (${fmtPct(wa.current.newConversations, wa.previous.newConversations)}), ${plural(wa.current.leads, 'lead', 'leads')}, ${plural(wa.current.qualified, 'qualificado', 'qualificados')} e ${plural(wa.current.won, 'fechado', 'fechados')}.`,
   ];
   if (wa.topTags.length > 0) lines.push(`Mais procurados: ${wa.topTags.join(', ')}.`);
   return lines.join('\n');

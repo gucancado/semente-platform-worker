@@ -27,6 +27,9 @@ export type CampaignWeek = {
   conversions: ConvValue[];
   messagingConversations: number | null;
   revenue: number | null;
+  objective?: string | null; // Meta: OUTCOME_AWARENESS etc. (opcional: painel antigo não manda)
+  impressions?: number;
+  reach?: number | null;
 };
 export type PlatformReport = {
   current: PlatformWeek;
