@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { reportWeek } from '../../src/weekly-report/core.js';
 import { generateWeeklyReport, type WeeklyReportDeps } from '../../src/weekly-report/service.js';
 import { isGenerationDue, pendingWorkspaces, runWeeklyReportTick } from '../../src/weekly-report/poller.js';
-import { spDayBounds, weekFromStart } from '../../src/weekly-report/whatsapp-week.js';
+import { contextWeekStart, spDayBounds, topTagNames, weekFromStart } from '../../src/weekly-report/whatsapp-week.js';
 import type { WeeklyReportInput, WeeklyReportRow } from '../../src/weekly-report/db.js';
 import type { PlatformWeek, WeeklyReportNumbers } from '../../src/weekly-report/types.js';
 import type { LlmCompleteArgs, LlmCompleteResult, TextLlm } from '../../src/llm/types.js';
@@ -163,4 +163,14 @@ test('runWeeklyReportTick: antes das 8h não gera; depois gera só os pendentes'
   assert.deepEqual(generated, []);
   assert.equal(await runWeeklyReportTick({ ...base, now: () => new Date('2026-11-30T11:30:00Z') }), 1);
   assert.deepEqual(generated, ['d']);
+});
+
+test('contextWeekStart: resumo gerado na segunda seguinte (cobre a semana do relatório)', () => {
+  assert.equal(contextWeekStart(week), '2026-11-30');
+  assert.equal(contextWeekStart(weekFromStart('2026-12-28')), '2027-01-04');
+});
+
+test('topTagNames: 3 nomes mais frequentes (chaves de byOpportunityTag = nome da tag)', () => {
+  assert.deepEqual(topTagNames({ frete: 2, 'orçamento': 9, botox: 5, preenchimento: 5, outro: 1 }), ['orçamento', 'botox', 'preenchimento']);
+  assert.deepEqual(topTagNames({}), []);
 });
