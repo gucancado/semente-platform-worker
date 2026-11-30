@@ -4,7 +4,7 @@ import { requirePanelToken } from '../whatsapp/provision-routes.js';
 import type { MeetingsCollectDeps } from './service.js';
 import { importCollectedMeeting, promoteQueuedMeetings } from './service.js';
 import { planCollectReuse } from './reuse.js';
-import { getBotSession } from './bot-session.js';
+import { getBotSession, requestBotLogin } from './bot-session.js';
 import {
   createOrReuseCollectedMeeting, getCollectedMeeting,
   updateCollectedMeeting, isEpisodeFrozen, reattributeEpisode,
@@ -29,6 +29,15 @@ export function registerMeetingsCollectRoutes(
   app.get('/meetings-bot/session', { preHandler: auth }, async (_req: any, reply) => {
     try {
       return reply.send(await getBotSession(deps.pool));
+    } catch {
+      return reply.code(503).send({ error: 'unavailable' });
+    }
+  });
+
+  // Re-login do bot pedido pelo Painel tático (mig 079). O host atende pelo cron.
+  app.post('/meetings-bot/login', { preHandler: auth }, async (req: any, reply) => {
+    try {
+      return reply.code(202).send(await requestBotLogin(deps.pool, req.actingUser ?? 'unknown'));
     } catch {
       return reply.code(503).send({ error: 'unavailable' });
     }
