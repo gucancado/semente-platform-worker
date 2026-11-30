@@ -37,6 +37,8 @@ export type CloudTemplateMessage = {
   bodyParams: string[];
   /** Sufixo do botão de URL dinâmico (índice 0). Ausente = template sem botão. */
   urlButtonParam?: string;
+  /** Payload do botão de resposta rápida (índice 0). Ausente = sem quick reply. */
+  quickReplyPayload?: string;
 };
 
 export function buildCloudTemplatePayload(to: string, t: CloudTemplateMessage) {
@@ -49,6 +51,14 @@ export function buildCloudTemplatePayload(to: string, t: CloudTemplateMessage) {
       sub_type: 'url',
       index: '0',
       parameters: [{ type: 'text', text: t.urlButtonParam }],
+    });
+  }
+  if (t.quickReplyPayload !== undefined) {
+    components.push({
+      type: 'button',
+      sub_type: 'quick_reply',
+      index: '0',
+      parameters: [{ type: 'payload', payload: t.quickReplyPayload }],
     });
   }
   return {

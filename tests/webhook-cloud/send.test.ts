@@ -55,6 +55,16 @@ test('payload de template sem botão não inclui o componente de botão', () => 
   assert.equal(p.template.components.length, 1);
 });
 
+test('payload com quickReplyPayload inclui o botão quick_reply', () => {
+  const p = buildCloudTemplatePayload('5531', { name: 'n', language: 'pt_BR', bodyParams: ['a'], quickReplyPayload: 'weekly_report:abc' });
+  assert.deepEqual(p.template.components[1], {
+    type: 'button',
+    sub_type: 'quick_reply',
+    index: '0',
+    parameters: [{ type: 'payload', payload: 'weekly_report:abc' }],
+  });
+});
+
 test('sendCloudTemplate posta em /<pnid>/messages com Bearer e devolve send_id', async () => {
   let seen: any = null;
   const r = await sendCloudTemplate(

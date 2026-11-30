@@ -21,7 +21,9 @@ export const CONNECTION_DOWN_TEMPLATE_NAME = 'conexao_whatsapp_caiu_v2';
 /** Base do link, congelada no texto aprovado. O token é a variável {{3}}. */
 export const RECONNECT_URL_BASE = reconnectUrl(DEFAULT_PANEL_PUBLIC_URL, '');
 
-type TemplateComponent = { type: 'BODY'; text: string; example: { body_text: string[][] } };
+type TemplateComponent =
+  | { type: 'BODY'; text: string; example: { body_text: string[][] } }
+  | { type: 'BUTTONS'; buttons: { type: 'QUICK_REPLY'; text: string }[] };
 
 // A Meta recusa corpo que termina em variável — por isso a linha fixa depois do link.
 const BODY_TEXT =
@@ -150,4 +152,46 @@ export function opsAlertTemplateParams(p: OpsAlertInput, opts: OpsAlertOpts = {}
 export function renderOpsAlertText(p: OpsAlertInput, opts: OpsAlertOpts = {}): string {
   const { bodyParams } = opsAlertTemplateParams(p, opts);
   return OPS_ALERT_BODY_TEXT.replace(/\{\{(\d+)\}\}/g, (_, n: string) => bodyParams[Number(n) - 1] ?? '');
+}
+
+// ── Convite do relatório semanal (beeads-central-de-dados) ───────────────────
+
+/**
+ * Template-convite dos relatórios semanais dos clientes (WhatsApp Cloud API).
+ *
+ * Abre a janela de 24h: o texto livre com os relatórios só sai depois que a
+ * pessoa toca em "Receber relatórios" (resposta rápida). O payload do botão
+ * carrega `WEEKLY_REPORT_BUTTON_PAYLOAD_PREFIX` + identificador do envio.
+ *
+ * ⚠️ Esta constante é o que é SUBMETIDO à aprovação da Meta. Mudar texto ou
+ * variáveis exige template NOVO (nome novo) — mesma regra dos acima.
+ */
+export const WEEKLY_REPORT_INVITE_TEMPLATE_NAME = 'relatorios_semanais_v1';
+
+/** Prefixo do payload do botão de resposta rápida. */
+export const WEEKLY_REPORT_BUTTON_PAYLOAD_PREFIX = 'weekly_report:';
+
+// Uma variável: {{1}} período. A Meta recusa corpo que termina em variável.
+const WEEKLY_REPORT_BODY_TEXT =
+  'Os relatórios semanais dos clientes ({{1}}) estão prontos.\n\n' +
+  'Posso te mandar agora?\n\n' +
+  'Mensagem automática da BeeAds.';
+
+export const WEEKLY_REPORT_INVITE_TEMPLATE: {
+  name: string;
+  language: string;
+  category: 'UTILITY';
+  components: TemplateComponent[];
+} = {
+  name: WEEKLY_REPORT_INVITE_TEMPLATE_NAME,
+  language: 'pt_BR',
+  category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: WEEKLY_REPORT_BODY_TEXT, example: { body_text: [['23/11 a 29/11']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Receber relatórios' }] },
+  ],
+};
+
+export function weeklyInviteParams(period: string): { bodyParams: string[] } {
+  return { bodyParams: [oneLine(period)] };
 }

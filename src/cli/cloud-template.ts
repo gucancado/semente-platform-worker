@@ -5,11 +5,17 @@
  *   pnpm whatsapp:cloud-template -- --waba=1495675302037643 status
  *   (no container: node dist/cli/cloud-template.js --waba=... status)
  *
- * O corpo submetido é CONNECTION_DOWN_TEMPLATE — o mesmo módulo que monta os
+ * Com --template=weekly_report age sobre o convite dos relatórios semanais.
+ * O corpo submetido (default) é CONNECTION_DOWN_TEMPLATE — o mesmo módulo que monta os
  * parâmetros do envio, para o que se aprova e o que se envia não divergirem.
  */
 import { config } from '../config.js';
-import { CONNECTION_DOWN_TEMPLATE, CONNECTION_DOWN_TEMPLATE_NAME } from '../webhook-cloud/templates.js';
+import {
+  CONNECTION_DOWN_TEMPLATE,
+  CONNECTION_DOWN_TEMPLATE_NAME,
+  WEEKLY_REPORT_INVITE_TEMPLATE,
+  WEEKLY_REPORT_INVITE_TEMPLATE_NAME,
+} from '../webhook-cloud/templates.js';
 
 function arg(name: string): string | null {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -38,12 +44,20 @@ async function main() {
     process.exit(1);
   }
 
+  const which = arg('template');
+  if (which !== null && which !== 'weekly_report') {
+    console.error('--template aceita apenas: weekly_report (default: aviso de queda)');
+    process.exit(2);
+  }
+  const tpl = which === 'weekly_report' ? WEEKLY_REPORT_INVITE_TEMPLATE : CONNECTION_DOWN_TEMPLATE;
+  const tplName = which === 'weekly_report' ? WEEKLY_REPORT_INVITE_TEMPLATE_NAME : CONNECTION_DOWN_TEMPLATE_NAME;
+
   const r =
     cmd === 'create'
-      ? await graph('POST', `${waba}/message_templates`, CONNECTION_DOWN_TEMPLATE)
+      ? await graph('POST', `${waba}/message_templates`, tpl)
       : await graph(
           'GET',
-          `${waba}/message_templates?name=${CONNECTION_DOWN_TEMPLATE_NAME}&fields=name,status,category,language,rejected_reason`,
+          `${waba}/message_templates?name=${tplName}&fields=name,status,category,language,rejected_reason`,
         );
   console.log(`${cmd} → HTTP ${r.status}`);
   console.log(JSON.stringify(r.body, null, 2));

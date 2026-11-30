@@ -5,6 +5,10 @@ import {
   RECONNECT_URL_BASE,
   connectionDownTemplateParams,
   renderConnectionDownText,
+  WEEKLY_REPORT_INVITE_TEMPLATE,
+  WEEKLY_REPORT_INVITE_TEMPLATE_NAME,
+  WEEKLY_REPORT_BUTTON_PAYLOAD_PREFIX,
+  weeklyInviteParams,
 } from '../../src/webhook-cloud/templates.js';
 import { DEFAULT_PANEL_PUBLIC_URL, reconnectUrl } from '../../src/whatsapp/down-notify.js';
 
@@ -75,4 +79,18 @@ test('texto renderizado é o corpo aprovado com as variáveis preenchidas', () =
       'https://painel.beeads.com.br/reconectar-whatsapp/tok123\n\n' +
       'Mensagem automática da BeeAds.',
   );
+});
+
+test('convite semanal: params, botão quick reply e corpo não termina em variável', () => {
+  assert.equal(WEEKLY_REPORT_INVITE_TEMPLATE_NAME, 'relatorios_semanais_v1');
+  assert.equal(WEEKLY_REPORT_BUTTON_PAYLOAD_PREFIX, 'weekly_report:');
+  assert.deepEqual(weeklyInviteParams('23/11 a 29/11').bodyParams, ['23/11 a 29/11']);
+  assert.equal(WEEKLY_REPORT_INVITE_TEMPLATE.category, 'UTILITY');
+  assert.equal(WEEKLY_REPORT_INVITE_TEMPLATE.language, 'pt_BR');
+  const b = WEEKLY_REPORT_INVITE_TEMPLATE.components.find((c) => c.type === 'BODY') as { text: string };
+  assert.ok(!/\{\{\d+\}\}\s*$/.test(b.text));
+  assert.ok(b.text.startsWith('Os relatórios semanais dos clientes ({{1}}) estão prontos.'));
+  const btns = WEEKLY_REPORT_INVITE_TEMPLATE.components.filter((c) => c.type === 'BUTTONS') as any[];
+  assert.equal(btns.length, 1);
+  assert.deepEqual(btns[0].buttons, [{ type: 'QUICK_REPLY', text: 'Receber relatórios' }]);
 });
