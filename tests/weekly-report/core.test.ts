@@ -134,3 +134,22 @@ test('mensagem completa (amostra)', () => {
   assert.match(m, /40 conversas novas \(\+25,0%\), 20 leads, 9 qualificados e 3 fechados\./);
   assert.match(m, /Mais procurados: orçamento, frete\./);
 });
+
+test('saldo: runway arredondado para baixo, 0 = acabando', () => {
+  const c1 = computeChecks(base({ balances: [{ platform: 'meta_ads', display: 'x', runwayDays: 2.7 }] }), null);
+  assert.ok(c1.includes('Meta: saldo dura 2 dias, pedir recarga'), c1.join('|'));
+  const c2 = computeChecks(base({ balances: [{ platform: 'google_ads', display: 'x', runwayDays: 1.4 }] }), null);
+  assert.ok(c2.includes('Google: saldo dura 1 dia, pedir recarga'), c2.join('|'));
+  const c3 = computeChecks(base({ balances: [{ platform: 'meta_ads', display: 'x', runwayDays: 0.4 }] }), null);
+  assert.ok(c3.includes('Meta: saldo acabando, pedir recarga'), c3.join('|'));
+});
+
+test('valor anterior nulo: sem variação (não "novo")', () => {
+  const n = base();
+  n.meta!.previous.linkClicks = null;
+  n.meta!.previous.messagingConversations = null;
+  const m = buildClientMessage(n, null, ai, week);
+  assert.match(m, /^Cliques no link: 700$/m);
+  assert.match(m, /^Conversas iniciadas no WhatsApp: 8$/m);
+  assert.ok(!m.includes('novo'));
+});

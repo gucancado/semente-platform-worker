@@ -50,6 +50,9 @@ import { startTranscriptionPoller } from './transcription/poller.js';
 import { startSummaryPoller } from './meetings-summary/poller.js';
 import { registerWeeklyContextRoutes } from './weekly-context/routes.js';
 import { startWeeklyContextPoller } from './weekly-context/poller.js';
+import { registerWeeklyReportRoutes } from './weekly-report/routes.js';
+import { startWeeklyReportPoller } from './weekly-report/poller.js';
+import { defaultWeeklyReportDeps } from './weekly-report/service.js';
 import { startMeetingsAudioPoller } from './meetings-audio/poller.js';
 import { startMeetingsRecoverPoller } from './meetings-recover/poller.js';
 import { registerSpeakerActivityRoute } from './meetings-recover/routes.js';
@@ -60,7 +63,7 @@ import { startAutoLossPoller } from './whatsapp/auto-loss.js';
 import { startTagVocabularySync } from './whatsapp/tag-vocabulary-sync.js';
 import { startJudgmentRunner } from './whatsapp/ai-judgment-runner.js';
 import { startPatternPoller } from './whatsapp/ai-pattern-runner.js';
-import { buildJudgmentLlm, buildPatternLlm, buildSummaryLlm, buildWeeklyContextLlm } from './llm/tasks.js';
+import { buildJudgmentLlm, buildPatternLlm, buildSummaryLlm, buildWeeklyContextLlm, buildWeeklyReportLlm } from './llm/tasks.js';
 import { startWhatsappMediaPoller, startMediaRetentionPoller } from './whatsapp/media-poller.js';
 import { retentionEnabled } from './whatsapp/media-policy.js';
 
@@ -200,6 +203,12 @@ async function main() {
   const weeklyContextLlm = buildWeeklyContextLlm();
   await app.register(async (scope) => {
     registerWeeklyContextRoutes(scope, { pool, panelToken: config.PANEL_TOKEN });
+  });
+
+  // Relatório semanal por WhatsApp: pré-visualização no painel (X-Panel-Token).
+  const weeklyReportLlm = buildWeeklyReportLlm();
+  await app.register(async (scope) => {
+    registerWeeklyReportRoutes(scope, { pool, panelToken: config.PANEL_TOKEN });
   });
 
   // Contrato de ESCRITA WhatsApp (painel central): auth X-Panel-Token.
@@ -401,6 +410,14 @@ async function main() {
     app.log.info({ provider: weeklyContextLlm.provider, model: weeklyContextLlm.model }, 'weekly-context: poller iniciado');
   } else {
     app.log.info({ mode: config.WEEKLY_CONTEXT_MODE, llm: Boolean(weeklyContextLlm) }, 'weekly-context: poller NÃO iniciado');
+  }
+
+  // Relatório semanal: 'dry-run' e 'auto' geram (segunda 08:00 SP); só 'auto' convida (W6).
+  if (config.WEEKLY_REPORT_MODE !== 'off' && weeklyReportLlm) {
+    startWeeklyReportPoller(pool, defaultWeeklyReportDeps(pool, weeklyReportLlm, { effort: config.WEEKLY_REPORT_EFFORT, log: app.log }));
+    app.log.info({ mode: config.WEEKLY_REPORT_MODE, provider: weeklyReportLlm.provider, model: weeklyReportLlm.model }, 'weekly-report: poller iniciado');
+  } else {
+    app.log.info({ mode: config.WEEKLY_REPORT_MODE, llm: Boolean(weeklyReportLlm) }, 'weekly-report: poller NÃO iniciado');
   }
 
   if (config.MEETING_SUMMARY_MODE === 'auto') {

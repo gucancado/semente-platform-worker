@@ -43,6 +43,9 @@ export const fmtBRL = (n: number): string => `${n < 0 ? '-' : ''}R$ ${fixed(n, 2
 export const fmtInt = (n: number): string => `${n < 0 ? '-' : ''}${fixed(Math.round(n), 0)}`;
 const fmtDec1 = (n: number): string => fixed(n, 1);
 
+/** " (+10,0%)" ou "" quando o anterior é desconhecido (null): sem base, sem variação. */
+const varOrEmpty = (cur: number, prev: number | null): string => (prev === null ? '' : ` (${fmtPct(cur, prev)})`);
+
 /** "Cadastros" -> "cadastro"; "Contatos pelo site" -> "contato pelo site". */
 export function singularLabel(label: string): string {
   const words = label.trim().toLowerCase().split(/\s+/);
@@ -72,8 +75,7 @@ function convLine(c: ConvValue, prev: PlatformWeek, round: boolean, withCostVar:
 
 function revenueLine(cur: PlatformWeek, prev: PlatformWeek): string | null {
   if (cur.revenue === null) return null;
-  const pr = prev.revenue ?? 0;
-  let line = `Receita ${fmtBRL(cur.revenue)} (${fmtPct(cur.revenue, pr)})`;
+  let line = `Receita ${fmtBRL(cur.revenue)}${varOrEmpty(cur.revenue, prev.revenue)}`;
   if (cur.spend > 0) {
     line += ` | ROAS ${fmtDec1(cur.revenue / cur.spend)}x`;
     if (prev.revenue !== null && prev.spend > 0) line += ` (antes ${fmtDec1(prev.revenue / prev.spend)}x)`;
@@ -94,18 +96,18 @@ function metaBlock(n: WeeklyReportNumbers, r: PlatformReport, ai: AiText): strin
     lines.push(impr);
   }
   if (c.linkClicks !== null) {
-    lines.push(`Cliques no link: ${fmtInt(c.linkClicks)} (${fmtPct(c.linkClicks, p.linkClicks ?? 0)})`);
+    lines.push(`Cliques no link: ${fmtInt(c.linkClicks)}${varOrEmpty(c.linkClicks, p.linkClicks)}`);
   }
   for (const cv of c.conversions) lines.push(convLine(cv, p, false, true));
   if (c.messagingConversations !== null) {
-    lines.push(`Conversas iniciadas no WhatsApp: ${fmtInt(c.messagingConversations)} (${fmtPct(c.messagingConversations, p.messagingConversations ?? 0)})`);
+    lines.push(`Conversas iniciadas no WhatsApp: ${fmtInt(c.messagingConversations)}${varOrEmpty(c.messagingConversations, p.messagingConversations)}`);
   }
   if (n.config.meta?.ecommerce) {
     const rev = revenueLine(c, p);
     if (rev) lines.push(rev);
   }
   if (n.config.meta?.showAddToCart && c.addToCart !== null) {
-    lines.push(`Adições ao carrinho: ${fmtInt(c.addToCart)} (${fmtPct(c.addToCart, p.addToCart ?? 0)})`);
+    lines.push(`Adições ao carrinho: ${fmtInt(c.addToCart)}${varOrEmpty(c.addToCart, p.addToCart)}`);
   }
   for (const d of ai.destaquesMeta.slice(0, 4)) lines.push(`- ${d}`);
   return lines.join('\n');
@@ -189,7 +191,10 @@ export function computeChecks(n: WeeklyReportNumbers, wa: WhatsappWeek | null): 
   for (const b of n.balances) {
     if (b.runwayDays !== null && b.runwayDays < 5) {
       const p = b.platform === 'meta_ads' ? 'Meta' : 'Google';
-      out.push(`${p}: saldo dura ${b.runwayDays} ${b.runwayDays === 1 ? 'dia' : 'dias'}, pedir recarga`);
+      const d = Math.floor(b.runwayDays);
+      out.push(d <= 0
+        ? `${p}: saldo acabando, pedir recarga`
+        : `${p}: saldo dura ${d} ${d === 1 ? 'dia' : 'dias'}, pedir recarga`);
     }
   }
 
