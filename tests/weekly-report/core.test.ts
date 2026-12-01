@@ -55,13 +55,13 @@ test('singularLabel', () => {
 
 test('mensagem: saudação, seções omitidas, sem emoji', () => {
   const m = buildClientMessage(base(), null, ai, week);
-  assert.ok(m.startsWith('Oi, Ana! Resumo da semana (23/11 a 29/11)'));
+  assert.ok(m.startsWith('*Cliente*\nOi, Ana! Resumo da semana (23/11 a 29/11)'));
   assert.ok(!m.includes('*Google Ads*'));
   assert.ok(!m.includes('*WhatsApp*'));
   assert.ok(!/\p{Extended_Pictographic}/u.test(m));
   assert.ok(!/[ \t]+$/m.test(m));
   const n2 = base({ config: { meta: { conversions: [] } } });
-  assert.ok(buildClientMessage(n2, null, ai, week).startsWith('Oi, pessoal!'));
+  assert.ok(buildClientMessage(n2, null, ai, week).includes('Oi, pessoal!'));
 });
 
 test('conversão zero: custo traço', () => {

@@ -154,9 +154,44 @@ export function buildRecipientBatch(reports: DeliveryReport[], missingNames: str
     blocks.push(`*Relatório não ficou pronto*\n${missingNames.map((n) => `- ${n}`).join('\n')}`);
   }
   const msgs = ok.map((r) => ({ text: r.message_text as string, workspaceId: r.workspace_id }));
-  return blocks.length > 0
-    ? [{ text: `Antes de enviar: pontos para conferir\n\n${blocks.join('\n\n')}`, workspaceId: null }, ...msgs]
-    : msgs;
+  const checks = chunkBlocks('Antes de enviar: pontos para conferir', blocks, MAX_TEXT_CHARS)
+    .map((text) => ({ text, workspaceId: null }));
+  return [...checks, ...msgs];
+}
+
+/** Teto de texto do WhatsApp Cloud é 4096; folga para a contagem por UTF-16 da Meta. */
+export const MAX_TEXT_CHARS = 4000;
+
+/**
+ * Agrupa blocos em mensagens de até `max` caracteres, cada uma com o título
+ * (as seguintes com "(continuação)"). Bloco maior que o teto é cortado por linha.
+ */
+export function chunkBlocks(title: string, blocks: string[], max: number): string[] {
+  if (blocks.length === 0) return [];
+  const pieces: string[] = [];
+  for (const b of blocks) {
+    if (b.length <= max - title.length - 20) { pieces.push(b); continue; }
+    let cur = '';
+    for (const line of b.split('\n')) {
+      const next = cur ? `${cur}\n${line}` : line;
+      if (cur && next.length > max - title.length - 20) { pieces.push(cur); cur = line; }
+      else cur = next;
+    }
+    if (cur) pieces.push(cur.slice(0, max - title.length - 20));
+  }
+  const out: string[] = [];
+  let body = '';
+  for (const p of pieces) {
+    const head = out.length === 0 ? title : `${title} (continuação)`;
+    const next = body ? `${body}\n\n${p}` : p;
+    if (body && `${head}\n\n${next}`.length > max) {
+      out.push(`${head}\n\n${body}`);
+      body = p;
+    } else body = next;
+  }
+  const head = out.length === 0 ? title : `${title} (continuação)`;
+  out.push(`${head}\n\n${body}`);
+  return out;
 }
 
 export function buildRecipientMessages(reports: DeliveryReport[], missingNames: string[]): string[] {

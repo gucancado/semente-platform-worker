@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   ALREADY_SENT_TEXT,
   buildRecipientMessages,
+  chunkBlocks,
+  MAX_TEXT_CHARS,
   handleWeeklyReportButton,
   planInvites,
   runInviteTick,
@@ -281,4 +283,24 @@ test('parser: botão de resposta rápida traz buttonPayload', () => {
   const [m] = parseCloudPayload(body, { '222': { agent: 'saturno', project: '_' } });
   assert.equal(m?.buttonPayload, 'weekly_report:2026-11-23');
   assert.equal(m?.messageText, 'Receber relatórios');
+});
+
+test('buildRecipientMessages: pontos para conferir de muitos clientes viram várias mensagens de até 4000', () => {
+  const long = Array.from({ length: 8 }, (_, i) => `ponto ${i} ${'x'.repeat(80)}`);
+  const reps = Array.from({ length: 11 }, (_, i) => rep(`w${i}`, `Cliente ${String(i).padStart(2, '0')}`, long));
+  const msgs = buildRecipientMessages(reps, []);
+  const checks = msgs.filter((m) => m.startsWith('Antes de enviar'));
+  assert.ok(checks.length >= 2);
+  for (const m of checks) assert.ok(m.length <= MAX_TEXT_CHARS, `tamanho ${m.length}`);
+  assert.match(checks[1]!, /^Antes de enviar: pontos para conferir \(continuação\)/);
+  for (let i = 0; i < 11; i++) assert.ok(checks.some((m) => m.includes(`*Cliente ${String(i).padStart(2, '0')}*`)));
+  assert.equal(msgs.length, checks.length + 11);
+});
+
+test('chunkBlocks: bloco maior que o teto é cortado por linha', () => {
+  const big = Array.from({ length: 100 }, (_, i) => `linha ${i} ${'y'.repeat(60)}`).join(String.fromCharCode(10));
+  const out = chunkBlocks('T', [big], 1000);
+  assert.ok(out.length > 1);
+  for (const m of out) assert.ok(m.length <= 1000, `tamanho ${m.length}`);
+  assert.deepEqual(chunkBlocks('T', [], 1000), []);
 });

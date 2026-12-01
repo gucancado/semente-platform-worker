@@ -82,7 +82,7 @@ test('IA válida → ok, mensagem montada, checks = computeChecks + pontosExtras
   const r = await generateWeeklyReport(d, 'w1', week);
   assert.equal(r.status, 'ok');
   assert.ok(r.messageText?.includes('*Meta Ads*'));
-  assert.ok(r.messageText?.startsWith('Oi, Ana! Resumo da semana (23/11 a 29/11)'));
+  assert.ok(r.messageText?.includes('Oi, Ana! Resumo da semana (23/11 a 29/11)'));
   assert.ok(r.checks.includes('Meta: saldo dura 2 dias, pedir recarga'), r.checks.join('|'));
   assert.ok(r.checks.some((c) => c.includes('zerada')));
   assert.ok(r.checks.includes('conferir pixel do formulário'));

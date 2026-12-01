@@ -247,7 +247,10 @@ function summaryBlock(n: WeeklyReportNumbers, ai: AiText): string {
 
 export function buildClientMessage(n: WeeklyReportNumbers, wa: WhatsappWeek | null, ai: AiText, week: ReportWeek): string {
   const name = n.config.contactName?.trim();
-  const blocks = [`Oi, ${name ? name : 'pessoal'}! Resumo da semana (${week.label})`];
+  const greeting = `Oi, ${name ? name : 'pessoal'}! Resumo da semana (${week.label})`;
+  // Nome do cliente no topo: quem recebe vários relatórios encaminha cada um sem confundir.
+  const client = n.clientName?.trim();
+  const blocks = [client ? `*${client}*\n${greeting}` : greeting];
   if (n.meta) blocks.push(metaBlock(n, n.meta));
   if (n.google) blocks.push(googleBlock(n, n.google));
   if (wa) blocks.push(whatsappBlock(wa));
