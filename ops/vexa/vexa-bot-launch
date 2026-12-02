@@ -37,6 +37,16 @@ else
   echo "[beeads] sem sessao validada — bot entra como guest (comportamento original)"
 fi
 
+# 4. Microfone mudo no nivel do SISTEMA. Na Lite todos os bots dividem UM PulseAudio:
+#    o Chrome de cada bot toca a reuniao no tts_sink (sink padrao) e o mic de todos e o
+#    virtual_mic (= tts_sink.monitor). O setup-pulseaudio-sinks.sh da Lite NAO muta esse
+#    grafo (o entrypoint do container por-reuniao muta), e o clique que muta o mic no Meet
+#    falha desde 16/10 -> com 2 bots simultaneos, cada um transmitia o audio da OUTRA
+#    reuniao (incidente 02/12, mtg 1079 x 1080). Captura e gravacao do Meet saem das faixas
+#    WebRTC dentro da pagina, nao do PulseAudio; o grafo so serve pra fala (TTS, nao usada).
+pactl set-sink-mute tts_sink 1 2>/dev/null || echo "[beeads] AVISO: falha ao mutar tts_sink" >&2
+pactl set-source-mute virtual_mic 1 2>/dev/null || echo "[beeads] AVISO: falha ao mutar virtual_mic" >&2
+
 cd /app/core/meetings/services/bot
 
 # 3. Quem-falou-quando para o worker (ops/vexa/speaker-activity.mjs no repo
