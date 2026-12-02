@@ -51,7 +51,7 @@ test('parseAiText corta listas e trima', () => {
   }));
   assert.equal(r?.destaquesMeta.length, 4);
   assert.equal(r?.destaquesGoogle.length, 3);
-  assert.equal(r?.pontosExtras.length, 5);
+  assert.equal(r?.pontosExtras.length, 1);
   assert.equal(r?.leitura, 'oi');
 });
 

@@ -291,20 +291,6 @@ export function computeChecks(n: WeeklyReportNumbers, wa: WhatsappWeek | null): 
     if (main && main.value === 0 && r.current.spend > 0) {
       out.push(`${p}: ${main.label} zerada com ${fmtBRL(r.current.spend)} investidos`);
     }
-
-    const prevSpend = r.previous.spend;
-    const stable = prevSpend > 0 && Math.abs(r.current.spend - prevSpend) / prevSpend <= 0.2;
-    if (stable) {
-      for (const c of r.current.conversions) {
-        const pv = findPrev(r.previous, c)?.value;
-        if (pv === undefined) continue;
-        const jump = pv >= 3 && c.value >= 2 * pv;
-        const drop = pv >= 5 && c.value <= 0.4 * pv && c.value > 0;
-        if (jump || drop) {
-          out.push(`${p}: ${c.label} atípico (de ${fmtInt(pv)} para ${fmtInt(c.value)} com investimento estável)`);
-        }
-      }
-    }
   }
 
   if (wa && !wa.connected) {

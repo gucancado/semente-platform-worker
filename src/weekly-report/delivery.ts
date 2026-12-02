@@ -135,64 +135,45 @@ const checkList = (c: unknown): string[] =>
 
 export type RecipientMessage = { text: string; workspaceId: string | null };
 
+/** Título da mensagem única de conferência. */
+export const CHECKS_TITLE = 'Antes de enviar, conferir:';
+
 /**
- * 1ª mensagem: "Antes de enviar: pontos para conferir" (só se houver ponto nos
- * relatórios DESTE lote ou relatório faltando); depois uma por cliente, em ordem
- * alfabética. `workspaceId` é null na mensagem de pontos. Nunca mostra id cru:
- * relatório sem nome de cliente lista os pontos sem cabeçalho.
+ * Uma mensagem de conferência (só se houver ponto ou relatório faltando), com
+ * UMA linha por cliente que tem ponto, e depois um relatório por mensagem, em
+ * ordem alfabética, para encaminhar ao grupo de cada cliente. `workspaceId` é
+ * null na mensagem de conferência. Nunca mostra id cru.
  */
 export function buildRecipientBatch(reports: DeliveryReport[], missingNames: string[]): RecipientMessage[] {
   const ok = reports.filter((r) => r.status === 'ok' && r.message_text).sort(byName);
-  const blocks: string[] = [];
+  const lines: string[] = [];
   for (const r of ok) {
     const items = checkList(r.checks);
     if (items.length === 0) continue;
-    const list = items.map((i) => `- ${i}`).join('\n');
-    blocks.push(r.client_name ? `*${r.client_name}*\n${list}` : list);
+    const text = items.map((i) => i.replace(/[.\s]+$/, '')).join('; ');
+    lines.push(r.client_name ? `*${r.client_name}*: ${text}` : text);
   }
-  if (missingNames.length > 0) {
-    blocks.push(`*Relatório não ficou pronto*\n${missingNames.map((n) => `- ${n}`).join('\n')}`);
-  }
+  if (missingNames.length > 0) lines.push(`*Relatório não ficou pronto*: ${missingNames.join(', ')}`);
   const msgs = ok.map((r) => ({ text: r.message_text as string, workspaceId: r.workspace_id }));
-  const checks = chunkBlocks('Antes de enviar: pontos para conferir', blocks, MAX_TEXT_CHARS)
-    .map((text) => ({ text, workspaceId: null }));
+  const checks = lines.length > 0 ? [{ text: fitLines(CHECKS_TITLE, lines, MAX_TEXT_CHARS), workspaceId: null }] : [];
   return [...checks, ...msgs];
+}
+
+/** Título + linhas numa mensagem só; o que não cabe vira "e mais N". */
+export function fitLines(title: string, lines: string[], max: number): string {
+  const tail = (n: number) => `\n- e mais ${n} ${n === 1 ? 'cliente' : 'clientes'}`;
+  let out = title;
+  for (let i = 0; i < lines.length; i++) {
+    const next = `${out}\n- ${lines[i]}`;
+    const left = lines.length - i - 1;
+    if (next.length + (left > 0 ? tail(left).length : 0) > max) return out + tail(lines.length - i);
+    out = next;
+  }
+  return out;
 }
 
 /** Teto de texto do WhatsApp Cloud é 4096; folga para a contagem por UTF-16 da Meta. */
 export const MAX_TEXT_CHARS = 4000;
-
-/**
- * Agrupa blocos em mensagens de até `max` caracteres, cada uma com o título
- * (as seguintes com "(continuação)"). Bloco maior que o teto é cortado por linha.
- */
-export function chunkBlocks(title: string, blocks: string[], max: number): string[] {
-  if (blocks.length === 0) return [];
-  const pieces: string[] = [];
-  for (const b of blocks) {
-    if (b.length <= max - title.length - 20) { pieces.push(b); continue; }
-    let cur = '';
-    for (const line of b.split('\n')) {
-      const next = cur ? `${cur}\n${line}` : line;
-      if (cur && next.length > max - title.length - 20) { pieces.push(cur); cur = line; }
-      else cur = next;
-    }
-    if (cur) pieces.push(cur.slice(0, max - title.length - 20));
-  }
-  const out: string[] = [];
-  let body = '';
-  for (const p of pieces) {
-    const head = out.length === 0 ? title : `${title} (continuação)`;
-    const next = body ? `${body}\n\n${p}` : p;
-    if (body && `${head}\n\n${next}`.length > max) {
-      out.push(`${head}\n\n${body}`);
-      body = p;
-    } else body = next;
-  }
-  const head = out.length === 0 ? title : `${title} (continuação)`;
-  out.push(`${head}\n\n${body}`);
-  return out;
-}
 
 export function buildRecipientMessages(reports: DeliveryReport[], missingNames: string[]): string[] {
   return buildRecipientBatch(reports, missingNames).map((m) => m.text);

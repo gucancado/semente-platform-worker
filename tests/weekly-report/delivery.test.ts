@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   ALREADY_SENT_TEXT,
   buildRecipientMessages,
-  chunkBlocks,
+  CHECKS_TITLE,
+  fitLines,
   MAX_TEXT_CHARS,
   handleWeeklyReportButton,
   planInvites,
@@ -63,17 +64,16 @@ test('buildRecipientMessages: sem checks e sem faltantes → só as mensagens de
   assert.deepEqual(msgs, ['msg Ária', 'msg beta', 'msg Zeta']);
 });
 
-test('buildRecipientMessages: pontos para conferir primeiro, com cliente e faltantes', () => {
+test('buildRecipientMessages: conferência primeiro, uma linha por cliente com ponto, faltantes no fim', () => {
   const msgs = buildRecipientMessages(
-    [rep('w2', 'Zeta', ['saldo baixo']), rep('w1', 'Alfa', [])],
+    [rep('w2', 'Zeta', ['saldo baixo.', 'número desconectado']), rep('w1', 'Alfa', [])],
     ['Gama'],
   );
-  assert.equal(msgs.length, 3);
-  assert.ok(msgs[0]!.startsWith('Antes de enviar: pontos para conferir'));
-  assert.match(msgs[0]!, /\*Zeta\*\n- saldo baixo/);
-  assert.doesNotMatch(msgs[0]!, /\*Alfa\*/);
-  assert.match(msgs[0]!, /Gama/);
-  assert.deepEqual(msgs.slice(1), ['msg Alfa', 'msg Zeta']);
+  assert.deepEqual(msgs, [
+    `${CHECKS_TITLE}\n- *Zeta*: saldo baixo; número desconectado\n- *Relatório não ficou pronto*: Gama`,
+    'msg Alfa',
+    'msg Zeta',
+  ]);
 });
 
 type Row = { sent: string[]; busy: boolean };
@@ -154,7 +154,7 @@ test('handleWeeklyReportButton: toque de semana antiga sem linha da semana-alvo 
   assert.equal(await tap(d, 'weekly_report:2026-11-16'), 'sent');
   // pontos (Alfa tem check) + Alfa + Beta
   assert.equal(d.texts.length, 3);
-  assert.ok(d.texts[0]![1].startsWith('Antes de enviar'));
+  assert.ok(d.texts[0]![1].startsWith(CHECKS_TITLE));
   assert.deepEqual(d.texts.slice(1).map((t) => t[1]), ['msg Alfa', 'msg Beta']);
   assert.deepEqual(d.sent, [{ p: P1, w: W, c: 3, e: null }]);
   assert.deepEqual(d.rows.get(key(P1, W))!.sent, ['w1', 'w2']);
@@ -176,14 +176,14 @@ test('handleWeeklyReportButton: relatório regerado depois de envio parcial sai 
   assert.equal(await tap(d), 'sent');
   // pontos (Alfa + Beta faltando, por nome) + Alfa
   assert.equal(d.texts.length, 2);
-  assert.match(d.texts[0]![1], /Relatório não ficou pronto\*\n- Beta/);
+  assert.match(d.texts[0]![1], /\*Relatório não ficou pronto\*: Beta/);
   assert.doesNotMatch(d.texts[0]![1], /w2/);
   assert.deepEqual(d.rows.get(key(P1, W))!.sent, ['w1']);
   // Beta regerado ok
   d.reports.set('w2', rep('w2', 'Beta', ['conferir saldo']));
   assert.equal(await tap(d), 'sent');
   assert.equal(d.texts.length, 4);
-  assert.match(d.texts[2]![1], /\*Beta\*\n- conferir saldo/);
+  assert.match(d.texts[2]![1], /\*Beta\*: conferir saldo/);
   assert.doesNotMatch(d.texts[2]![1], /Alfa/);
   assert.equal(d.texts[3]![1], 'msg Beta');
   assert.deepEqual(d.rows.get(key(P1, W))!.sent, ['w1', 'w2']);
@@ -285,22 +285,20 @@ test('parser: botão de resposta rápida traz buttonPayload', () => {
   assert.equal(m?.messageText, 'Receber relatórios');
 });
 
-test('buildRecipientMessages: pontos para conferir de muitos clientes viram várias mensagens de até 4000', () => {
+test('buildRecipientMessages: conferência é UMA mensagem de até 4000, mesmo com muitos pontos', () => {
   const long = Array.from({ length: 8 }, (_, i) => `ponto ${i} ${'x'.repeat(80)}`);
-  const reps = Array.from({ length: 11 }, (_, i) => rep(`w${i}`, `Cliente ${String(i).padStart(2, '0')}`, long));
+  const reps = Array.from({ length: 19 }, (_, i) => rep(`w${i}`, `Cliente ${String(i).padStart(2, '0')}`, long));
   const msgs = buildRecipientMessages(reps, []);
-  const checks = msgs.filter((m) => m.startsWith('Antes de enviar'));
-  assert.ok(checks.length >= 2);
-  for (const m of checks) assert.ok(m.length <= MAX_TEXT_CHARS, `tamanho ${m.length}`);
-  assert.match(checks[1]!, /^Antes de enviar: pontos para conferir \(continuação\)/);
-  for (let i = 0; i < 11; i++) assert.ok(checks.some((m) => m.includes(`*Cliente ${String(i).padStart(2, '0')}*`)));
-  assert.equal(msgs.length, checks.length + 11);
+  const checks = msgs.filter((m) => m.startsWith(CHECKS_TITLE));
+  assert.equal(checks.length, 1);
+  assert.ok(checks[0]!.length <= MAX_TEXT_CHARS, `tamanho ${checks[0]!.length}`);
+  assert.match(checks[0]!, /- e mais \d+ clientes$/);
+  assert.equal(msgs.length, 1 + 19);
 });
 
-test('chunkBlocks: bloco maior que o teto é cortado por linha', () => {
-  const big = Array.from({ length: 100 }, (_, i) => `linha ${i} ${'y'.repeat(60)}`).join(String.fromCharCode(10));
-  const out = chunkBlocks('T', [big], 1000);
-  assert.ok(out.length > 1);
-  for (const m of out) assert.ok(m.length <= 1000, `tamanho ${m.length}`);
-  assert.deepEqual(chunkBlocks('T', [], 1000), []);
+test('fitLines: cabe tudo → sem "e mais"; não cabe → corta e conta o resto', () => {
+  assert.equal(fitLines('T', ['a', 'b'], 100), 'T\n- a\n- b');
+  const out = fitLines('T', ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)], 70);
+  assert.ok(out.length <= 70, `tamanho ${out.length}`);
+  assert.equal(out, `T\n- ${'a'.repeat(40)}\n- e mais 2 clientes`);
 });

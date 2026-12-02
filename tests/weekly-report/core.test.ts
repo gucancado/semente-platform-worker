@@ -96,8 +96,7 @@ test('computeChecks', () => {
   a.meta!.current.conversions = [conv('Cadastros', 32)];
   a.meta!.previous.conversions = [conv('Cadastros', 10)];
   a.meta!.previous.spend = 950;
-  assert.ok(computeChecks(a, null).some((c) => c.includes('atípico')));
-  a.meta!.previous.spend = 500;
+  // salto de conversão não é ponto grave: fica fora da conferência
   assert.ok(!computeChecks(a, null).some((c) => c.includes('atípico')));
   const e = base();
   e.meta!.graphError = 'timeout';

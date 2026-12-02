@@ -13,7 +13,7 @@ Responda SOMENTE com um JSON válido, sem texto antes ou depois e sem markdown, 
 Campos (os destaques por campanha são montados pelo código; não escreva lista de campanhas):
 - leitura: de 2 a 3 frases curtas (no máximo 60 palavras) em tom de conversa com o cliente: o que mudou na semana contra a anterior, a causa provável e o próximo passo.
 - pergunta: UMA pergunta curta ao cliente, útil para a próxima semana (por exemplo sobre qualidade dos contatos, promoção, sazonalidade ou disponibilidade de agenda).
-- pontosExtras: de 0 a 5 suspeitas ou pontos para conferir INTERNAMENTE antes de enviar (o cliente não vê), por exemplo disparo ativo contado como contato, queda ou salto atípico, conversão zerada com investimento, divergência entre fontes.
+- pontosExtras: no máximo UM ponto para a equipe conferir INTERNAMENTE antes de enviar (o cliente não vê), em até 12 palavras, e só se for grave: rastreamento quebrado com investimento rodando, número que contradiz o resto a ponto de o relatório estar errado, ou cliente insatisfeito com pendência prometida. Na maioria das semanas a lista fica vazia. Não repita saldo, conexão ou conversão zerada (o código já aponta) nem sugestões de otimização.
 
 Regras:
 - Português do Brasil, sem emoji, sem markdown, sem asteriscos.
@@ -109,6 +109,9 @@ export function capSentences(text: string, max: number): string {
   return parts.slice(0, max).join(' ').trim();
 }
 
+/** Pontos da IA na mensagem de conferência: só o mais grave, por cliente. */
+export const MAX_PONTOS_EXTRAS = 1;
+
 function strList(v: unknown, cap: number): string[] | null {
   if (!Array.isArray(v)) return null;
   const out: string[] = [];
@@ -132,7 +135,7 @@ export function parseAiText(raw: string): AiText | null {
   // destaquesMeta/destaquesGoogle: aceitos por compatibilidade, mas não vão para a mensagem.
   const destaquesMeta = strList(o.destaquesMeta ?? [], 4) ?? [];
   const destaquesGoogle = strList(o.destaquesGoogle ?? [], 3) ?? [];
-  const pontosExtras = strList(o.pontosExtras ?? [], 5);
+  const pontosExtras = strList(o.pontosExtras ?? [], MAX_PONTOS_EXTRAS);
   if (!pontosExtras) return null;
   if (typeof o.leitura !== 'string' || typeof o.pergunta !== 'string') return null;
   const leitura = capSentences(o.leitura.trim(), MAX_LEITURA_SENTENCES);
