@@ -241,6 +241,21 @@ test('triagem não-lead com opp ganha (LeadCascadeGanhoError) pula SÓ a triagem
   assert.equal(log.patch[0].changedBy, 'ai');
 });
 
+test('motivo de perda desativado sob o lock → NÃO fecha sem motivo', async () => {
+  const order: string[] = [];
+  const { pool } = makeFakePool({
+    watermark: () => ({ rows: [{ m: new Date('2026-07-30T10:00:00.000Z') }] }),
+    open_opp: () => ({ rows: [openOppRow()] }),
+    claim: () => ({ rows: [{ id: 99 }] }),
+    last_closed: () => ({ rows: [] }),
+  }, order);
+  const { deps, log } = makeDeps(order, { validLoss: false });
+  const decision = baseDecision({ openOpp: { qualify: false, status: 'perdido', lossReason: 'preco' } });
+  const res = await applyJudgment(pool, baseCtx({ openOpp: openSnapshot() }), decision, deps);
+  assert.equal(log.patch.length, 0, 'nenhuma escrita na oportunidade');
+  assert.deepEqual(res.skipped, ['loss_reason:invalid', 'loss:no_reason']);
+});
+
 test('tags add-only respeitam removedByHuman; só as não-removidas entram', async () => {
   const order: string[] = [];
   const insertedTags: number[] = [];

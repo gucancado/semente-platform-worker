@@ -3,7 +3,7 @@
  *
  * Testes PUROS (sem Postgres nem env de servidor) do job de auto-perda por
  * inatividade (Fase B, Task B2):
- *   - lossReasonForLastDirection: mapeamento direction→motivo (3 casos, spec §6).
+ *   - (o motivo em si é coberto por tests/whatsapp/loss-attribution.test.ts)
  *   - runAutoLossSweep: shape do SQL de candidatos (GREATEST de 3 termos —
  *     created_at E pipeline_since do workspace, o piso que impede o
  *     fechamento em massa do legado v1 migrado com created_at histórico —,
@@ -29,29 +29,11 @@ import {
   runAutoLossSweep,
   startAutoLossPoller,
   resolveAutoLossPollIntervalMs,
-  lossReasonForLastDirection,
 } from '../src/whatsapp/auto-loss.js';
 import { SYSTEM_LOSS_REASONS } from '../src/whatsapp/loss-reasons.js';
 
 const LEAD_NAO_RESPONDEU = SYSTEM_LOSS_REASONS[0].code;
 const ATENDENTE_NAO_RESPONDEU = SYSTEM_LOSS_REASONS[1].code;
-
-// =============================================================================
-// lossReasonForLastDirection — mapeamento direction→motivo (spec §6)
-// =============================================================================
-
-test('lossReasonForLastDirection: outbound (atendente falou por último) → lead_nao_respondeu', () => {
-  assert.equal(lossReasonForLastDirection('outbound'), LEAD_NAO_RESPONDEU);
-});
-
-test('lossReasonForLastDirection: inbound (lead falou por último) → atendente_nao_respondeu', () => {
-  assert.equal(lossReasonForLastDirection('inbound'), ATENDENTE_NAO_RESPONDEU);
-});
-
-test('lossReasonForLastDirection: par sem mensagem nenhuma (null) → lead_nao_respondeu (default documentado)', () => {
-  assert.equal(lossReasonForLastDirection(null), LEAD_NAO_RESPONDEU);
-  assert.equal(lossReasonForLastDirection(undefined), LEAD_NAO_RESPONDEU);
-});
 
 // ── fake pool completo: query() top-level (settings + candidatos + head do
 //    patch) + connect() (BEGIN/lock/SELECT/UPDATE/INSERT events/COMMIT do
@@ -128,6 +110,12 @@ function fakePoolFull(opts: {
           ? { rows: [{ whatsapp_number_id: row.whatsapp_number_id, identifier: row.identifier }], rowCount: 1 }
           : { rows: [], rowCount: 0 });
       }
+      if (/auto-loss:tail/.test(text)) {
+        const cand = Object.values(opts.candidatesByWorkspace).flat()
+          .find((x) => x.whatsapp_number_id === params[0] && x.identifier === params[1]);
+        const rows = cand?.last_direction ? [{ direction: cand.last_direction, text: 'qual o valor', kind: 'text', auto_reply: false }] : [];
+        return Promise.resolve({ rows, rowCount: rows.length });
+      }
       // query de candidatos: $1 = workspace_id
       const workspaceId = params[0];
       if (opts.failWorkspaces?.has(workspaceId)) return Promise.reject(new Error('boom'));
@@ -152,7 +140,7 @@ test('runAutoLossSweep: query de settings filtra auto_loss_days IS NOT NULL e tr
   assert.match(settingsCall!.text, /WHERE auto_loss_days IS NOT NULL/);
 });
 
-test('runAutoLossSweep: query de candidatos — GREATEST de 3 termos (created_at + pipeline_since), desempate created_at/id DESC, make_interval', async () => {
+test('runAutoLossSweep: query de candidatos — GREATEST de 4 termos, make_interval', async () => {
   const { pool, poolCalls } = fakePoolFull({
     settingsRows: [{ workspace_id: 'ws-1', auto_loss_days: 7, pipeline_since: '2026-01-01T00:00:00Z' }],
     candidatesByWorkspace: {},
@@ -163,26 +151,25 @@ test('runAutoLossSweep: query de candidatos — GREATEST de 3 termos (created_at
   assert.deepEqual(candidatesCall!.params, ['ws-1', 7, '2026-01-01T00:00:00Z', false],
     'params: workspace_id, auto_loss_days, pipeline_since, ai_engine_enabled');
   assert.match(candidatesCall!.text, /LEFT JOIN LATERAL/);
-  // GREATEST de 3 termos (last.max_at/epoch, o.created_at, $3=pipeline_since)
+  // GREATEST de 4 termos (last.max_at/epoch, o.created_at, $3=pipeline_since, volta da queda)
   // aparece na lista de colunas E no WHERE — o piso do pipeline_since garante
   // que TODA opp (incl. legado v1 com created_at histórico) só vira candidata
   // depois de auto_loss_days contados a partir do cutover, nunca antes.
   const greatestOccurrences = candidatesCall!.text.match(
-    /GREATEST\(COALESCE\(last\.max_at, 'epoch'::timestamptz\), o\.created_at, \$3::timestamptz\)/g,
+    /GREATEST\(COALESCE\(last\.max_at, 'epoch'::timestamptz\), o\.created_at, \$3::timestamptz, outage\.back_at\)/g,
   ) ?? [];
-  assert.equal(greatestOccurrences.length, 2, 'GREATEST(...) de 3 termos deve aparecer no SELECT e no WHERE');
-  assert.match(candidatesCall!.text, /ARRAY_AGG\(m\.direction ORDER BY m\.created_at DESC, m\.id DESC\)/);
+  assert.equal(greatestOccurrences.length, 2, 'GREATEST(...) de 4 termos deve aparecer no SELECT e no WHERE');
   assert.match(candidatesCall!.text, /o\.status = 'em_andamento'/);
   assert.match(candidatesCall!.text, /NOW\(\) - make_interval\(days => \$2\)/);
   // Minor 2 do review: simetria com o poller B1 — opp órfã numa thread not_lead
   // não vira "perda" com motivo.
   assert.match(candidatesCall!.text, /LEFT JOIN whatsapp_thread_meta tm/);
   assert.match(candidatesCall!.text, /tm\.is_lead IS DISTINCT FROM FALSE/);
-  // Fase D (Task D5): exclusão de não-triados onde a IA vai triar.
-  assert.match(candidatesCall!.text, /NOT \(\$4::boolean AND tm\.is_lead IS NULL\)/);
+  // Não-triada só fica protegida enquanto a IA ainda vai lê-la (comportamento no .db.test).
+  assert.match(candidatesCall!.text, /NOT \(\$4::boolean AND tm\.is_lead IS NULL\s+AND COALESCE\(date_trunc/);
 });
 
-test('runAutoLossSweep: workspace com IA habilitada → ai_engine_enabled=true vai no $4 da query de candidatos (não fecha não-triado)', async () => {
+test('runAutoLossSweep: workspace com IA habilitada → ai_engine_enabled=true vai no $4 da query de candidatos (protege não-triada pendente)', async () => {
   const { pool, poolCalls } = fakePoolFull({
     settingsRows: [{ workspace_id: 'ws-ai', auto_loss_days: 7, ai_engine_enabled: true } as any],
     candidatesByWorkspace: {},
@@ -286,7 +273,7 @@ test('runAutoLossSweep: guard (b) — mensagem nova chegou depois do SELECT de c
   }
 });
 
-test('runAutoLossSweep: guard sob o lock repete o GREATEST de 3 termos com pipeline_since do workspace (params na ordem certa)', async () => {
+test('runAutoLossSweep: guard sob o lock repete o GREATEST com pipeline_since do workspace (params na ordem certa)', async () => {
   const { pool, clientCalls, store } = fakePoolFull({
     settingsRows: [{ workspace_id: 'ws-1', auto_loss_days: 7, pipeline_since: '2026-01-01T00:00:00Z' }],
     candidatesByWorkspace: { 'ws-1': [{ id: 60, whatsapp_number_id: 9, identifier: 'c', last_direction: 'inbound' }] },
@@ -294,10 +281,10 @@ test('runAutoLossSweep: guard sob o lock repete o GREATEST de 3 termos com pipel
   await runAutoLossSweep(pool);
   const stillStaleCall = clientCalls.find((c) => /AS still_stale/.test(c.text));
   assert.ok(stillStaleCall, 'o guard deve rodar o re-check sob o lock');
-  assert.match(stillStaleCall!.text, /'epoch'::timestamptz\), \$3::timestamptz, \$4::timestamptz\)/,
-    'o re-check repete o MESMO GREATEST de 3 termos da query de candidatos (mesmo piso de pipeline_since)');
+  assert.match(stillStaleCall!.text, /'epoch'::timestamptz\), \$3::timestamptz, \$4::timestamptz, \$6::timestamptz\)/,
+    'o re-check repete o MESMO GREATEST da query de candidatos (mesmo piso de pipeline_since)');
   assert.match(stillStaleCall!.text, /make_interval\(days => \$5\)/);
-  assert.equal(stillStaleCall!.params.length, 5, 'numberId, identifier, createdAt, pipelineSince, autoLossDays');
+  assert.equal(stillStaleCall!.params.length, 6, 'numberId, identifier, createdAt, pipelineSince, autoLossDays, backAt');
   assert.equal(stillStaleCall!.params[3], '2026-01-01T00:00:00Z', 'pipeline_since do workspace vai no 4º param');
   assert.equal(stillStaleCall!.params[4], 7, 'autoLossDays no 5º param');
   assert.equal(store.get(60).status, 'perdido');

@@ -121,7 +121,7 @@ test('fetchPendingConversations: COALESCE(watermark, pipeline_since), is_lead≠
     lastMessageAt: '2026-07-30T10:00:00Z', watermark: '2026-07-29T00:00:00Z',
   }]);
   const sql = calls[0].sql;
-  assert.deepEqual(calls[0].params, ['ws-1', 'PS', 200]);
+  assert.deepEqual(calls[0].params, ['ws-1', 'PS', 200, '48']);
   assert.match(sql, /tm\.is_lead IS DISTINCT FROM FALSE/);
   assert.match(sql, /HAVING date_trunc\('milliseconds', MAX\(m\.created_at\)\) > COALESCE\(j\.watermark, \$2::timestamptz\)/);
   assert.match(sql, /input_last_message_at/);
@@ -195,11 +195,11 @@ test('resolveTickIntervalMs: CRM_AI_TICK_MS válido porém < 15min é clampado p
   assert.match(String(warns[0][0]), /abaixo do mínimo/);
 });
 
-test('resolveMaxConversationsPerRun: explicit vence; env válida; default 200', () => {
+test('resolveMaxConversationsPerRun: explicit vence; env válida; default 1000', () => {
   withEnv('CRM_AI_MAX_CONVERSATIONS_PER_RUN', '999', () => assert.equal(resolveMaxConversationsPerRun(5), 5));
   withEnv('CRM_AI_MAX_CONVERSATIONS_PER_RUN', '50', () => assert.equal(resolveMaxConversationsPerRun(), 50));
-  withEnv('CRM_AI_MAX_CONVERSATIONS_PER_RUN', undefined, () => assert.equal(resolveMaxConversationsPerRun(), 200));
-  withEnv('CRM_AI_MAX_CONVERSATIONS_PER_RUN', '-3', () => assert.equal(resolveMaxConversationsPerRun(), 200));
+  withEnv('CRM_AI_MAX_CONVERSATIONS_PER_RUN', undefined, () => assert.equal(resolveMaxConversationsPerRun(), 1000));
+  withEnv('CRM_AI_MAX_CONVERSATIONS_PER_RUN', '-3', () => assert.equal(resolveMaxConversationsPerRun(), 1000));
 });
 
 // =============================================================================
@@ -328,7 +328,7 @@ function pending(numberId: number, lastMessageAt: string): PendingConversation {
 test('runJudgmentSweep: cap corta as mais frias e ordena hottest-first cross-workspace', async () => {
   const pool = {} as unknown as Pool;
   const processed: number[] = [];
-  const captured = await captureConsole('info', async () => {
+  const captured = await captureConsole('warn', async () => {
     const result = await runJudgmentSweep(pool, fakeProvider(), {
       maxConversations: 2,
       fetchWorkspaces: async () => [

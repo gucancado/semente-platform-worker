@@ -14,7 +14,7 @@
  * 2º run não re-julga o mesmo input. `CRM_AI_TICK_MS` (default 1h) encurta o tick só
  * pra teste; com 1h de tick e 1h de janela, exatamente um tick/dia cai na janela.
  *
- * CAP por run (`CRM_AI_MAX_CONVERSATIONS_PER_RUN`, default 200): proteção de custo. As
+ * CAP por run (`CRM_AI_MAX_CONVERSATIONS_PER_RUN`, default 1000): proteção de custo. As
  * conversas são ordenadas por MAX(created_at) DESC (mais QUENTES primeiro) e as
  * excedentes ficam de fora deste run (log do que foi cortado) — voltam no próximo.
  *
@@ -36,7 +36,10 @@ import { assessSweepHealth } from './ai-sweep-health.js';
 
 const DEFAULT_TICK_MS = 60 * 60_000; // 1h
 const MIN_TICK_MS = 15 * 60_000; // clamp de segurança: env abaixo disso vira 15min (anti-runaway de custo)
-const DEFAULT_MAX_PER_RUN = 200;
+// ~1,5 s e ~US$ 0,00045 por conversa: 1000 = ~25 min e ~US$ 0,45 no pior dia. O teto é
+// trava de custo, não dosador: com 200 ele saturou 16 dias seguidos (demanda 160–230/dia)
+// e, como o corte é pelas mais frias, conversa que esfriava nunca era lida.
+const DEFAULT_MAX_PER_RUN = 1000;
 
 // Janela de execução [03:00, 04:00) horário de São Paulo (spec: coleta diária ~03:00 BRT).
 const WINDOW_START_HOUR = 3;
@@ -47,7 +50,7 @@ const WINDOW_END_HOUR = 4;
  * interno/teste); senão lê `CRM_AI_TICK_MS` de process.env; ausente/vazio/inválido
  * (não-numérico, <=0) → 1h. **Clamp anti-runaway**: um `CRM_AI_TICK_MS` válido porém <15min
  * é forçado a 15min com warn no boot — env mal configurada (ex.: 1min) faria o runner varrer
- * 200 conversas ~toda hora dentro da janela e queimar custo de LLM em loop.
+ * o cap inteiro ~toda hora dentro da janela e queimar custo de LLM em loop.
  */
 export function resolveTickIntervalMs(explicit?: number): number {
   if (explicit !== undefined) return explicit;
@@ -64,7 +67,7 @@ export function resolveTickIntervalMs(explicit?: number): number {
 
 /**
  * Resolve o cap de conversas por run: param explícito vence; senão `CRM_AI_MAX_CONVERSATIONS_PER_RUN`
- * de process.env; ausente/vazio/inválido → 200.
+ * de process.env; ausente/vazio/inválido → 1000.
  */
 export function resolveMaxConversationsPerRun(explicit?: number): number {
   if (explicit !== undefined) return explicit;
@@ -365,7 +368,7 @@ export async function runJudgmentSweep(
   let skippedByCap = 0;
   if (all.length > cap) {
     skippedByCap = all.length - cap;
-    console.info(`[ai-judgment] cap ${cap} atingido: ${skippedByCap} conversa(s) mais fria(s) fora deste run`);
+    console.warn(`[ai-judgment] cap ${cap} atingido: ${skippedByCap} conversa(s) mais fria(s) fora deste run`);
     all = all.slice(0, cap);
   }
 

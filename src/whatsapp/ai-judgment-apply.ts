@@ -291,6 +291,12 @@ export async function applyJudgment(
           skipped.push('loss_reason:invalid');
           lossReason = null;
         }
+        // Mesma regra do validador (D3), re-checada contra o catálogo fresco.
+        if (willBeLost && lossReason === null) {
+          skipped.push('loss:no_reason');
+          if (qualify === false) qualify = null;
+          if (status === 'perdido') status = null;
+        }
         const patch: OppPatchV3 = {};
         if (qualify !== null) patch.isQualified = qualify;
         if (status !== null) patch.status = status;

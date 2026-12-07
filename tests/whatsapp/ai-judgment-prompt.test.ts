@@ -395,3 +395,38 @@ test('validador: campos ausentes viram defaults null/[]/""', () => {
     rationale: '',
   });
 });
+
+// ── Revisão de 2026-12-07: "falta informação" não fecha lead ─────────────────
+
+test('prompt: a regra dos três estados da qualificação vive no SYSTEM, não no guidance do workspace', () => {
+  const { system } = buildJudgmentPrompt(ctx({ openOpp }), NOW);
+  assert.match(system, /falta de informação é null/i);
+  assert.match(system, /qualify=false[^\n]*\n?[^\n]*loss_reason/i);
+});
+
+function judge(openOppRaw: unknown) {
+  const r = parseJudgmentDecision(
+    JSON.stringify({ triage: 'lead', not_lead_reason: null, open_opp: openOppRaw, closed_action: null, tags: [], rationale: '' }),
+    ctx({ openOpp, lossReasons: [{ code: 'preco', label: 'Preço', description: null }] }),
+  );
+  assert.equal(r.ok, true);
+  if (!r.ok) throw new Error('unreachable');
+  return r.decision;
+}
+
+test('validador: desqualificar SEM motivo válido é descartado — a oportunidade fica aberta, a triagem segue', () => {
+  for (const raw of [
+    { qualify: false, status: null, loss_reason: null },
+    { qualify: false, status: 'perdido', loss_reason: null },
+    { qualify: false, status: null, loss_reason: 'inexistente' },
+    { qualify: null, status: 'perdido', loss_reason: null },
+  ]) {
+    const d = judge(raw);
+    assert.deepEqual(d.openOpp, { qualify: null, status: null, lossReason: null }, JSON.stringify(raw));
+    assert.equal(d.triage, 'lead');
+  }
+});
+
+test('validador: desqualificar COM motivo do catálogo passa', () => {
+  assert.deepEqual(judge({ qualify: false, status: null, loss_reason: 'preco' }).openOpp, { qualify: false, status: null, lossReason: 'preco' });
+});

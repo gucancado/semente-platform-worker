@@ -26,13 +26,14 @@
  * órfã numa thread explicitamente not_lead não devia virar "perda" com motivo
  * (a thread já foi triada como não-lead por outro caminho).
  *
- * Motivo da perda (spec §6) deriva de quem falou por último no par:
- *   - última mensagem 'outbound' (atendente falou, lead sumiu) → lead_nao_respondeu
- *   - última mensagem 'inbound' (lead falou, atendente não respondeu) → atendente_nao_respondeu
- *   - par SEM mensagem nenhuma (max_at NULL — ex.: opp manual numa conversa sem
- *     histórico) → lead_nao_respondeu (default documentado: sem evidência de
- *     quem "devia" responder, a spec resolve o empate a favor do lead, mesmo
- *     lado do caso 'outbound')
+ * NÚMERO FORA DO AR pausa o sweep das conversas dele (`disconnected_since` preenchido
+ * e número não removido): sem captura, silêncio não é inatividade. Na volta, a janela
+ * recomeça do fim da queda (4º termo do GREATEST, `back_at`). Só conta queda de ≥24h com
+ * reason='connection_update': as de 'store_stale'/'quiet' são suspeita do vigia, e em
+ * 2026-12-07 tinham centenas de mensagens chegando no meio — usá-las congelaria o funil.
+ *
+ * Motivo da perda (spec §6): quem ficou devendo resposta, lido do fim da conversa por
+ * `lossReasonForTail` (loss-attribution.ts) — par sem mensagem → lead_nao_respondeu.
  *
  * Fecha 1 a 1 via patchOpportunityGuarded (lock da conversa + kernel + eventos,
  * changedBy='system') com um GUARD avaliado DENTRO do lock, depois do re-read e
@@ -57,32 +58,18 @@
  * candidatos no próximo sweep — rodar N vezes/dia é inócuo.
  *
  * Módulo PURO no sentido de imports: só tipos de 'pg' + opportunities.ts (kernel
- * + lock) + opportunity-core.ts (tipo OppStateV3) + loss-reasons.ts (constantes
- * SYSTEM_LOSS_REASONS) — nenhum deles importa config.js/env de servidor, então
+ * + lock) + opportunity-core.ts (tipo OppStateV3) + auto-reply.ts e
+ * loss-attribution.ts (puros) — nenhum deles importa config.js/env de servidor, então
  * tests/auto-loss.test.ts roda local sem DATABASE_URL (mesmo molde de
  * opportunity-pipeline.ts, Fase B Task B1).
  */
 import type { Pool, PoolClient } from 'pg';
 import { patchOpportunityGuarded, type PatchGuard } from './opportunities.js';
 import type { OppStateV3 } from './opportunity-core.js';
-import { SYSTEM_LOSS_REASONS } from './loss-reasons.js';
+import { autoReplySql } from './auto-reply.js';
+import { lossReasonForTail, type TailMessage } from './loss-attribution.js';
 
 const DEFAULT_INTERVAL_MS = 60 * 60_000; // 1h
-
-// Códigos de sistema (loss-reasons.ts define a ordem: [0]=lead_nao_respondeu,
-// [1]=atendente_nao_respondeu) — sempre via constante, nunca string solta.
-const LEAD_NAO_RESPONDEU = SYSTEM_LOSS_REASONS[0].code;
-const ATENDENTE_NAO_RESPONDEU = SYSTEM_LOSS_REASONS[1].code;
-
-/**
- * Motivo de auto-perda a partir da direção da última mensagem do par (spec §6).
- * `null`/`undefined` (par sem NENHUMA mensagem, `last.direction` sai NULL do
- * LEFT JOIN LATERAL sem match) cai no mesmo default do caso 'outbound' — ver
- * doc do módulo.
- */
-export function lossReasonForLastDirection(lastDirection: string | null | undefined): string {
-  return lastDirection === 'inbound' ? ATENDENTE_NAO_RESPONDEU : LEAD_NAO_RESPONDEU;
-}
 
 /**
  * Resolve o intervalo do poller: o param explícito (`intervalMs`) sempre vence;
@@ -99,59 +86,92 @@ export function resolveAutoLossPollIntervalMs(explicit?: number): number {
 }
 
 // Candidatos: opps em_andamento cuja última atividade (GREATEST entre a última
-// mensagem do par, o created_at da própria opp E o pipeline_since do workspace
-// — o piso que impede o fechamento em massa do legado v1, ver doc do módulo) já
-// passou de auto_loss_days, numa thread que não é explicitamente not_lead
-// (simetria com o poller B1). $1 = workspace_id, $2 = auto_loss_days,
-// $3 = pipeline_since, $4 = ai_engine_enabled do workspace. Desempate de "quem
-// falou por último" via ORDER BY created_at DESC, id DESC (2 mensagens no mesmo
-// timestamp — o id mais alto vence) dentro do ARRAY_AGG. Traz o.created_at cru
-// (além do last_activity já combinado) pra o guard do patch poder re-checar a
-// inatividade sob o lock sem precisar re-selecionar a opportunity.
+// mensagem do par, o created_at da própria opp, o pipeline_since do workspace — o piso
+// que impede o fechamento em massa do legado v1 — e a volta da última queda real do
+// número; GREATEST ignora NULL) já passou de auto_loss_days, numa thread que não é
+// explicitamente not_lead (simetria com o poller B1). $1 = workspace_id,
+// $2 = auto_loss_days, $3 = pipeline_since, $4 = ai_engine_enabled do workspace. Traz
+// o.created_at e back_at crus (além do last_activity já combinado) pra o guard do patch
+// poder re-checar a inatividade sob o lock.
 //
-// Fase D (Task D5): a exclusão `NOT ($4 AND tm.is_lead IS NULL)` — onde o motor
-// de IA está habilitado (ai_engine_enabled) e a thread ainda NÃO foi triada
-// (is_lead NULL, cobre "sem row" via LEFT JOIN) — deixa a conversa fora da
-// auto-perda: a IA vai triá-la no run diário, e fechá-la por inatividade ANTES
-// disso a marcaria como "perda" (motivo de sistema) sem nunca ter sido avaliada
-// como lead. `ai_engine_enabled` vem como parâmetro (não join) porque o sweep já
-// carrega a settings row do workspace — é a MESMA row que um join traria.
+// Não-triada (is_lead NULL, cobre "sem row") num workspace com IA só fica protegida
+// enquanto a IA AINDA VAI LÊ-LA — mesmo predicado de pendência do PENDING_SQL
+// (ai-judgment-runner.ts), com o mesmo date_trunc ms×µs. Antes a proteção era
+// incondicional: conversa que a IA leu e deixou indefinida não saía nunca, porque ela
+// só é relida com mensagem nova (48 paradas num número só em 2026-12-07). O COALESCE
+// FALSE cobre o par sem mensagem, que a IA nunca lê.
 const CANDIDATES_SQL = `
-  SELECT o.id, o.whatsapp_number_id, o.identifier, o.created_at,
-         GREATEST(COALESCE(last.max_at, 'epoch'::timestamptz), o.created_at, $3::timestamptz) AS last_activity,
-         last.direction AS last_direction
+  SELECT o.id, o.whatsapp_number_id, o.identifier, o.created_at, outage.back_at,
+         GREATEST(COALESCE(last.max_at, 'epoch'::timestamptz), o.created_at, $3::timestamptz, outage.back_at) AS last_activity
     FROM whatsapp_opportunities o
+    JOIN whatsapp_numbers n ON n.id = o.whatsapp_number_id
     LEFT JOIN whatsapp_thread_meta tm
       ON tm.whatsapp_number_id = o.whatsapp_number_id AND tm.identifier = o.identifier
     LEFT JOIN LATERAL (
-      SELECT MAX(m.created_at) AS max_at,
-             (ARRAY_AGG(m.direction ORDER BY m.created_at DESC, m.id DESC))[1] AS direction
+      SELECT MAX(m.created_at) AS max_at
         FROM messages m
        WHERE m.whatsapp_number_id = o.whatsapp_number_id AND m.identifier = o.identifier
     ) last ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT MAX(jj.input_last_message_at) AS watermark
+        FROM whatsapp_ai_judgments jj
+       WHERE jj.whatsapp_number_id = o.whatsapp_number_id AND jj.identifier = o.identifier
+    ) j ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT MAX(io.ended_at) AS back_at
+        FROM instance_outages io
+       WHERE io.number_id = o.whatsapp_number_id AND io.reason = 'connection_update'
+         AND io.ended_at - io.started_at >= INTERVAL '24 hours'
+    ) outage ON TRUE
    WHERE o.workspace_id = $1 AND o.status = 'em_andamento'
      AND (tm.is_lead IS DISTINCT FROM FALSE)
-     AND NOT ($4::boolean AND tm.is_lead IS NULL)
-     AND GREATEST(COALESCE(last.max_at, 'epoch'::timestamptz), o.created_at, $3::timestamptz) < NOW() - make_interval(days => $2)`;
+     AND NOT (n.removed_at IS NULL AND n.disconnected_since IS NOT NULL)
+     AND NOT ($4::boolean AND tm.is_lead IS NULL
+              AND COALESCE(date_trunc('milliseconds', last.max_at) > COALESCE(j.watermark, $3::timestamptz), FALSE))
+     AND GREATEST(COALESCE(last.max_at, 'epoch'::timestamptz), o.created_at, $3::timestamptz, outage.back_at) < NOW() - make_interval(days => $2)`;
+
+// Fim da conversa, mais nova primeiro. 15 basta: só se atravessa saudação e cortesia.
+//
+// Saudação automática = resposta em <5 s (autoReplySql) que também ABRE a conversa (sem
+// mensagem nossa antes; 1 min de folga pra saudação em vários balões). Só o critério dos
+// 5 s pegava resposta de gente no meio da conversa — preço, "de nada", tabela de quartos
+// — e transformava lead que sumiu em atendente que não respondeu (medido em 2026-12-07).
+const TAIL_SQL = `/* auto-loss:tail */
+  SELECT m.direction, m.text, m.kind,
+         (${autoReplySql('m')} AND NOT EXISTS (
+           SELECT 1 FROM messages p
+            WHERE p.whatsapp_number_id = m.whatsapp_number_id AND p.identifier = m.identifier
+              AND p.direction = 'outbound' AND p.created_at < m.created_at - INTERVAL '1 minute')) AS auto_reply
+    FROM messages m
+   WHERE m.whatsapp_number_id = $1 AND m.identifier = $2
+   ORDER BY m.created_at DESC, m.id DESC
+   LIMIT 15`;
+
+async function fetchTail(pool: Pool, numberId: number, identifier: string): Promise<TailMessage[]> {
+  const { rows } = await pool.query(TAIL_SQL, [numberId, identifier]);
+  return rows.map((r: any) => ({
+    direction: String(r.direction), text: String(r.text ?? ''), kind: String(r.kind ?? 'text'), autoReply: r.auto_reply === true,
+  }));
+}
 
 /**
  * Guard do patch de auto-perda (roda DENTRO do lock, depois do re-read, antes de
  * qualquer escrita — ver doc do módulo, itens (a)/(b)). `createdAt`/`pipelineSince`/
- * `autoLossDays` vêm do SELECT de candidatos e das settings do workspace (fora do
+ * `backAt`/`autoLossDays` vêm do SELECT de candidatos e das settings do workspace (fora do
  * lock); o guard usa `createdAt`/`pipelineSince` (imutáveis) mas RE-LÊ
  * `MAX(messages.created_at)` fresco — é exatamente essa releitura que pega uma
  * mensagem nova chegada depois do SELECT de candidatos. Repete o MESMO GREATEST
- * de 3 termos da CANDIDATES_SQL (mesmo piso de pipeline_since), senão o guard e
+ * de 4 termos da CANDIDATES_SQL (mesmos pisos), senão o guard e
  * o critério de candidatura divergiriam.
  */
-function autoLossGuard(ctx: { numberId: number; identifier: string; createdAt: unknown; pipelineSince: unknown; autoLossDays: number }): PatchGuard {
+function autoLossGuard(ctx: { numberId: number; identifier: string; createdAt: unknown; pipelineSince: unknown; backAt: unknown; autoLossDays: number }): PatchGuard {
   return async (client: PoolClient, current: OppStateV3): Promise<boolean> => {
     if (current.status !== 'em_andamento') return false; // (a) humano já fechou diferente (ex.: ganho)
     const { rows } = await client.query(
       `SELECT GREATEST(COALESCE((SELECT MAX(m.created_at) FROM messages m
-          WHERE m.whatsapp_number_id = $1 AND m.identifier = $2), 'epoch'::timestamptz), $3::timestamptz, $4::timestamptz)
+          WHERE m.whatsapp_number_id = $1 AND m.identifier = $2), 'epoch'::timestamptz), $3::timestamptz, $4::timestamptz, $6::timestamptz)
          < NOW() - make_interval(days => $5) AS still_stale`,
-      [ctx.numberId, ctx.identifier, ctx.createdAt, ctx.pipelineSince, ctx.autoLossDays],
+      [ctx.numberId, ctx.identifier, ctx.createdAt, ctx.pipelineSince, ctx.autoLossDays, ctx.backAt ?? null],
     );
     return rows[0]?.still_stale === true; // (b) segue inativo mesmo com leitura fresca
   };
@@ -182,8 +202,8 @@ export async function runAutoLossSweep(pool: Pool): Promise<{ closed: number }> 
         const opportunityId = Number(c.id);
         const numberId = Number(c.whatsapp_number_id);
         const identifier = String(c.identifier);
-        const lossReason = lossReasonForLastDirection(c.last_direction);
-        const guard = autoLossGuard({ numberId, identifier, createdAt: c.created_at, pipelineSince, autoLossDays });
+        const lossReason = lossReasonForTail(await fetchTail(pool, numberId, identifier));
+        const guard = autoLossGuard({ numberId, identifier, createdAt: c.created_at, pipelineSince, backAt: c.back_at, autoLossDays });
         const result = await patchOpportunityGuarded(pool, opportunityId, { status: 'perdido', lossReason }, 'system', guard);
         if (result.ok) closed++;
         else if (result.error === 'conflict') console.info(`[auto-loss] opp ${opportunityId} deixou de ser candidata (workspace ${workspaceId}) — segue`);

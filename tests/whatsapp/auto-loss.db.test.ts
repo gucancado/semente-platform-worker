@@ -43,7 +43,7 @@ import { pool } from '../../src/db.js';
 import { runAutoLossSweep } from '../../src/whatsapp/auto-loss.js';
 import { patchOpportunityV3 } from '../../src/whatsapp/opportunities.js';
 
-const TRUNCATE = `TRUNCATE messages, whatsapp_numbers, whatsapp_opportunities, whatsapp_opportunity_events,
+const TRUNCATE = `TRUNCATE messages, instance_outages, whatsapp_ai_judgments, whatsapp_numbers, whatsapp_opportunities, whatsapp_opportunity_events,
   whatsapp_workspace_settings, whatsapp_thread_meta, whatsapp_thread_meta_log RESTART IDENTITY CASCADE`;
 
 beforeEach(async () => { await pool.query(TRUNCATE); });
@@ -266,4 +266,92 @@ test('fix round 2: MESMA opp/mensagem históricas, mas pipeline_since 8 dias atr
   const opp = await getOpportunity(oppId);
   assert.equal(opp.status, 'perdido');
   assert.equal(opp.loss_reason, 'atendente_nao_respondeu'); // last_direction='inbound'
+});
+
+// ── Revisão de 2026-12-07: saída para não-triadas, número fora do ar, motivo ──
+
+const DAY = 24 * 60 * 60_000;
+const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+
+async function seedStale(o: { aiEnabled?: boolean; lastAt?: string } = {}): Promise<number> {
+  await insertNumber(20, 'ws20');
+  await insertSettings('ws20', 7);
+  if (o.aiEnabled) await pool.query(`UPDATE whatsapp_workspace_settings SET ai_engine_enabled = TRUE WHERE workspace_id = 'ws20'`);
+  const at = o.lastAt ?? ago(30);
+  await insertMsg({ numberId: 20, workspaceId: 'ws20', identifier: 'c20', createdAt: at, direction: 'inbound' });
+  return insertOpportunity({ numberId: 20, workspaceId: 'ws20', identifier: 'c20', createdAt: at });
+}
+
+async function insertJudgment(inputLastMessageAt: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO whatsapp_ai_judgments (whatsapp_number_id, identifier, workspace_id, input_last_message_at, decision, applied)
+     VALUES (20,'c20','ws20',$1,'{}','[]')`, [inputLastMessageAt]);
+}
+
+async function insertOutage(reason: string, startedAt: string, endedAt: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO instance_outages (instance, kind, number_id, started_at, started_at_source, ended_at, reason, detected_by)
+     VALUES ('inst-20','number',20,$1,'webhook',$2,$3,'test')`, [startedAt, endedAt, reason]);
+}
+
+test('não-triada com IA ligada e AINDA por julgar → protegida', async () => {
+  const id = await seedStale({ aiEnabled: true });
+  assert.deepEqual(await runAutoLossSweep(pool), { closed: 0 });
+  assert.equal((await getOpportunity(id)).status, 'em_andamento');
+});
+
+test('não-triada que a IA JÁ leu e deixou indefinida → fecha por inatividade (watermark em ms, mensagem em µs)', async () => {
+  const id = await seedStale({ aiEnabled: true, lastAt: '2026-01-01T00:00:00.123456Z' });
+  await insertJudgment('2026-01-01T00:00:00.123Z');
+  assert.deepEqual(await runAutoLossSweep(pool), { closed: 1 });
+  assert.equal((await getOpportunity(id)).status, 'perdido');
+});
+
+test('não-triada SEM mensagem, IA ligada → fecha (a IA nunca vai lê-la)', async () => {
+  await insertNumber(20, 'ws20');
+  await insertSettings('ws20', 7);
+  await pool.query(`UPDATE whatsapp_workspace_settings SET ai_engine_enabled = TRUE`);
+  const id = await insertOpportunity({ numberId: 20, workspaceId: 'ws20', identifier: 'c20', createdAt: ago(30) });
+  assert.deepEqual(await runAutoLossSweep(pool), { closed: 1 });
+  assert.equal((await getOpportunity(id)).loss_reason, 'lead_nao_respondeu');
+});
+
+test('número fora do ar → auto-perda pausada; número REMOVIDO não pausa', async () => {
+  const id = await seedStale();
+  await pool.query(`UPDATE whatsapp_numbers SET status='connecting', disconnected_since=$1 WHERE id=20`, [ago(3)]);
+  assert.deepEqual(await runAutoLossSweep(pool), { closed: 0 });
+  assert.equal((await getOpportunity(id)).status, 'em_andamento');
+  await pool.query(`UPDATE whatsapp_numbers SET removed_at=NOW() WHERE id=20`);
+  assert.deepEqual(await runAutoLossSweep(pool), { closed: 1 });
+});
+
+test('número que voltou de queda real ganha a janela cheia a partir da volta', async () => {
+  const id = await seedStale();
+  await insertOutage('connection_update', ago(20), ago(2));
+  assert.deepEqual(await runAutoLossSweep(pool), { closed: 0 });
+  assert.equal((await getOpportunity(id)).status, 'em_andamento');
+});
+
+test('oscilação curta e queda só suspeita (store_stale) NÃO reiniciam a janela', async () => {
+  await seedStale();
+  await insertOutage('connection_update', ago(2), new Date(Date.now() - 2 * DAY + 60_000).toISOString());
+  await insertOutage('store_stale', ago(5), ago(1));
+  assert.deepEqual(await runAutoLossSweep(pool), { closed: 1 });
+});
+
+test('motivo: saudação automática (<5 s) não conta como resposta do atendente', async () => {
+  const id = await seedStale({ lastAt: '2026-01-01T00:00:00Z' });
+  await insertMsg({ numberId: 20, workspaceId: 'ws20', identifier: 'c20', createdAt: '2026-01-01T00:00:01Z', direction: 'outbound' });
+  await runAutoLossSweep(pool);
+  assert.equal((await getOpportunity(id)).loss_reason, 'atendente_nao_respondeu');
+});
+
+test('motivo: resposta rápida no MEIO da conversa é do atendente, não saudação automática', async () => {
+  const id = await seedStale({ lastAt: '2026-01-01T00:00:00Z' });
+  const msg = (createdAt: string, direction: string) => insertMsg({ numberId: 20, workspaceId: 'ws20', identifier: 'c20', createdAt, direction });
+  await msg('2026-01-01T00:00:01Z', 'outbound'); // saudação
+  await msg('2026-01-01T00:10:00Z', 'inbound');
+  await msg('2026-01-01T00:10:02Z', 'outbound'); // respondeu o que foi perguntado
+  await runAutoLossSweep(pool);
+  assert.equal((await getOpportunity(id)).loss_reason, 'lead_nao_respondeu');
 });

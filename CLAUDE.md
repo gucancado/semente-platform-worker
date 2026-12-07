@@ -68,6 +68,23 @@ do projeto BCD.
 - Custo medido em prod (número de maior volume, 30 dias): response-time ~1,3–2 s,
   board ~0,5 s. 180 dias ~6 s.
 
+## Triagem do CRM e perda por inatividade (revisão de 2026-12-07)
+
+- **Perda decidida pela IA exige `loss_reason` válido** (validador e aplicador); sem ele a
+  oportunidade fica aberta. A regra "falta de informação é null, nunca false" vive no
+  prompt BASE (`ai-judgment-prompt.ts`), não no guidance de cada workspace.
+- **Cap do nível 1 = 1000/run** (`CRM_AI_MAX_CONVERSATIONS_PER_RUN`). É trava de custo; se o
+  log `cap ... atingido` aparecer, aumente: o corte deixa as conversas frias sem leitura.
+- **Auto-perda** (`auto-loss.ts`): não-triada só fica protegida enquanto a IA ainda vai
+  lê-la (mesmo predicado do `PENDING_SQL`; mudou um, mude o outro). Número com
+  `disconnected_since` pausa, e a janela recomeça na volta. De `instance_outages` só valem
+  as quedas `reason='connection_update'` de 24h ou mais; `store_stale`/`quiet` são suspeita
+  do vigia e têm mensagem chegando no meio.
+- **Motivo da perda automática** (`loss-attribution.ts`): ignora a saudação automática de
+  abertura e o fecho de cortesia ("ok, obrigada"), salvo quando o atendente prometeu
+  retorno. O critério de 5 s de `auto-reply.ts` sozinho pega resposta de gente no meio da
+  conversa.
+
 ## Resumo semanal de contexto (`src/weekly-context/`, mig 078)
 
 Um parágrafo de até ~60 palavras por cliente, lido na tática semanal no topo da Visão

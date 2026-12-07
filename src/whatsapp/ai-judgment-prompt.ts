@@ -44,6 +44,14 @@ Regras invioláveis:
 - Na dúvida, use null. É melhor não decidir do que decidir errado.
 - "ganho" só pode ser sugerido com evidência EXPLÍCITA de fechamento/compra confirmada
   na conversa (ex.: pagamento feito, contrato aceito). Interesse ou intenção não bastam.
+- QUALIFICAÇÃO tem três estados (vale acima de qualquer critério apresentado depois):
+  true = cumpre o critério de qualificado; null = ainda não deu para saber; false =
+  DESQUALIFICADO, que FECHA a oportunidade como perdida.
+  Falta de informação é null, NUNCA false: "não disse o que quer", "não informou data,
+  cidade ou valor", "só mandou a primeira mensagem", "ainda não respondeu" mantêm a
+  oportunidade aberta.
+- qualify=false e status="perdido" só com um fato da conversa que impeça o negócio E com
+  "loss_reason" preenchido. Se nenhum motivo do catálogo descreve o fato, use null.
 - Nunca proponha alteração numa dimensão marcada como TRAVADA: ali a decisão humana
   prevalece e o valor deve permanecer null.
 - "loss_reason" só pode ser um dos códigos do catálogo de motivos de perda apresentado.
@@ -309,6 +317,7 @@ function warn(msg: string): void {
  *  - dimensão travada por sticky → forçada a null (warn);
  *  - open_opp/closed_action fora do estado real (sem opp aberta/fechada) → dropados;
  *  - loss_reason ∉ catálogo ativo (nunca 'nao_lead') ou incoerente com o status → null;
+ *  - perda (qualify=false ou status=perdido) sem loss_reason válido → descartada;
  *  - not_lead_reason ∉ motivos de não-lead → null;
  *  - tags ⊄ ids do catálogo → filtradas (dedupe).
  * A remoção de tag re-adicionada por humano (sticky.tagsRemovedByHuman) fica no
@@ -389,6 +398,14 @@ export function parseJudgmentDecision(
       if (lossReason !== null && !willBeLost) {
         warn('open_opp.loss_reason descartado: incoerente (opp não está sendo perdida)');
         lossReason = null;
+      }
+      // Perda decidida pela IA exige motivo. Sem ele, o que o modelo quis dizer foi
+      // "ainda não sei" — e fechar lead vivo é pior que deixá-lo aberto (2026-12-07:
+      // ~150 oportunidades fechadas por "não informou a data").
+      if (willBeLost && lossReason === null) {
+        warn('open_opp: perda sem motivo válido descartada — oportunidade segue aberta');
+        if (qualify === false) qualify = null;
+        if (status === 'perdido') status = null;
       }
       openOpp = { qualify, status, lossReason };
     }
