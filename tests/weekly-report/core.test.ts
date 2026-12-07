@@ -205,8 +205,8 @@ test('plural: 1 conversa nova, 1 lead', () => {
 test('Pinterest: bloco próprio, entra no investimento total, nos checks e no saldo', () => {
   const n = base({
     pinterest: {
-      current: pw({ spend: 210.76, impressions: 81025, clicks: 202, linkClicks: 202, conversions: [conv('Compras', 2, 210.76)], revenue: 400, saves: 15, videoViews: 26953 }),
-      previous: pw({ spend: 180, impressions: 70000, clicks: 150, linkClicks: 150, conversions: [conv('Compras', 1, 180)], revenue: 150, saves: 10, videoViews: 26528 }),
+      current: pw({ spend: 210.76, impressions: 81025, clicks: 202, linkClicks: 202, conversions: [conv('Compras', 2, 210.76)], revenue: 400, reach: 50066 }),
+      previous: pw({ spend: 180, impressions: 70000, clicks: 150, linkClicks: 150, conversions: [conv('Compras', 1, 180)], revenue: 150, reach: 40000 }),
       campaigns: [], graph: null, graphError: null,
     },
     balances: [{ platform: 'pinterest_ads', display: 'R$ 50', runwayDays: 2.4 }],
@@ -214,12 +214,9 @@ test('Pinterest: bloco próprio, entra no investimento total, nos checks e no sa
   const m = buildClientMessage(n, null, ai, week);
   const bloco = m.slice(m.indexOf('*Pinterest Ads*'), m.indexOf('*Resumo geral*'));
   assert.match(bloco, /Investimento: R\$ 210,76 \(\+17,1%\)/);
-  assert.match(bloco, /Impressões: 81\.025/);
-  assert.match(bloco, /Visualizações de vídeo: 26\.953 \(\+1,6%\)/);
-  assert.match(bloco, /Taxa de cliques: 0,25% \(/);
-  assert.match(bloco, /Custo por clique: R\$ 1,04 \(-13,1%\)/);
-  assert.match(bloco, /Custo por mil impressões: R\$ 2,60 \(/);
-  assert.match(bloco, /Salvamentos: 15/);
+  assert.match(bloco, /^Alcance: 50\.066 pessoas \(\+25,2%\) \| Impressões: 81\.025 \(/m);
+  assert.match(bloco, /^Cliques no link: 202 \(/m);
+  assert.ok(!/vídeo|Taxa de cliques|Custo por|Salvamentos/.test(bloco));
   assert.match(bloco, /Compras: 2/);
   assert.match(bloco, /Receita R\$ 400,00/);
   assert.match(m, /Investimento total: R\$ 1\.210,76/);
@@ -227,10 +224,10 @@ test('Pinterest: bloco próprio, entra no investimento total, nos checks e no sa
   assert.ok(checks.includes('Pinterest: saldo dura 2 dias, pedir recarga'));
   const zero = base({ pinterest: { current: pw({ spend: 100, conversions: [conv('Compras', 0, 100)] }), previous: pw(), campaigns: [], graph: null, graphError: null } });
   assert.ok(computeChecks(zero, null).some((c) => c.startsWith('Pinterest: Compras zerada')));
-  // Painel antigo (sem o campo) e salvamento zero: sem bloco/linha
+  // Painel antigo (sem o campo) e alcance não coletado: sem bloco/linha
   assert.ok(!buildClientMessage(base(), null, ai, week).includes('Pinterest'));
-  const semSaves = base({ pinterest: { current: pw({ saves: 0 }), previous: pw(), campaigns: [], graph: null, graphError: null } });
-  assert.ok(!buildClientMessage(semSaves, null, ai, week).includes('Salvamentos'));
+  const semAlcance = base({ pinterest: { current: pw(), previous: pw(), campaigns: [], graph: null, graphError: null } });
+  assert.ok(!buildClientMessage(semAlcance, null, ai, week).includes('Alcance'));
   const semReceita = base({ pinterest: { current: pw({ revenue: 0 }), previous: pw({ revenue: 0 }), campaigns: [], graph: null, graphError: null } });
   assert.ok(!buildClientMessage(semReceita, null, ai, week).includes('Receita'));
 });

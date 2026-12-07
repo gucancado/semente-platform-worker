@@ -157,25 +157,18 @@ function googleBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
   return lines.join('\n');
 }
 
-function pinterestBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
+/** Mesmas métricas do bloco da Meta (pedido de quem recebe): nada de vídeo, CTR, CPC ou CPM. */
+function pinterestBlock(r: PlatformReport): string {
   const c = r.current;
   const p = r.previous;
+  const impr = `Impressões: ${fmtInt(c.impressions)} (${fmtPct(c.impressions, p.impressions)})`;
   const lines = [
     '*Pinterest Ads*',
     `Investimento: ${fmtBRL(c.spend)} (${fmtPct(c.spend, p.spend)})`,
-    `Impressões: ${fmtInt(c.impressions)} (${fmtPct(c.impressions, p.impressions)})`,
-    `Cliques: ${fmtInt(c.clicks)} (${fmtPct(c.clicks, p.clicks)})`,
+    c.reach !== null ? `Alcance: ${fmtInt(c.reach)} pessoas${varOrEmpty(c.reach, p.reach)} | ${impr}` : impr,
+    `Cliques no link: ${fmtInt(c.clicks)} (${fmtPct(c.clicks, p.clicks)})`,
   ];
-  if (c.videoViews) lines.push(`Visualizações de vídeo: ${fmtInt(c.videoViews)}${varOrEmpty(c.videoViews, p.videoViews ?? null)}`);
-  const ctr = (w: PlatformWeek) => (w.impressions > 0 ? (w.clicks / w.impressions) * 100 : null);
-  const cpc = (w: PlatformWeek) => (w.clicks > 0 ? w.spend / w.clicks : null);
-  const cpm = (w: PlatformWeek) => (w.impressions > 0 ? (w.spend / w.impressions) * 1000 : null);
-  const [ctrC, cpcC, cpmC] = [ctr(c), cpc(c), cpm(c)];
-  if (ctrC !== null) lines.push(`Taxa de cliques: ${fixed(ctrC, 2)}%${varOrEmpty(ctrC, ctr(p))}`);
-  if (cpcC !== null) lines.push(`Custo por clique: ${fmtBRL(cpcC)}${varOrEmpty(cpcC, cpc(p))}`);
-  if (cpmC !== null) lines.push(`Custo por mil impressões: ${fmtBRL(cpmC)}${varOrEmpty(cpmC, cpm(p))}`);
-  if (c.saves) lines.push(`Salvamentos: ${fmtInt(c.saves)}${varOrEmpty(c.saves, p.saves ?? null)}`);
-  for (const cv of c.conversions) lines.push(convLine(cv, p, true, false));
+  for (const cv of c.conversions) lines.push(convLine(cv, p, false, true));
   // revenue só vem preenchida quando o painel decidiu que a conta é e-commerce.
   // Zero nas duas semanas não vira "Receita R$ 0,00 | ROAS 0,0x".
   const rev = (c.revenue ?? 0) > 0 || (p.revenue ?? 0) > 0 ? revenueLine(c, p) : null;
@@ -240,7 +233,7 @@ export function buildClientMessage(n: WeeklyReportNumbers, wa: WhatsappWeek | nu
   const blocks = [client ? `*${client}*\n${greeting}` : greeting];
   if (n.meta) blocks.push(metaBlock(n, n.meta));
   if (n.google) blocks.push(googleBlock(n, n.google));
-  if (n.pinterest) blocks.push(pinterestBlock(n, n.pinterest));
+  if (n.pinterest) blocks.push(pinterestBlock(n.pinterest));
   if (wa) blocks.push(whatsappBlock(wa));
   blocks.push(summaryBlock(n, ai));
   return blocks.map((b) => b.split('\n').map((l) => l.trimEnd()).join('\n')).join('\n\n');

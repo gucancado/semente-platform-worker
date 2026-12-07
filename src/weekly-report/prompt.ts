@@ -43,6 +43,7 @@ function platformText(title: string, r: PlatformReport): string {
     `- Investimento: ${fmtBRL(c.spend)} vs ${fmtBRL(p.spend)} (${fmtPct(c.spend, p.spend)})`,
     `- Impressões: ${fmtInt(c.impressions)} vs ${fmtInt(p.impressions)} (${fmtPct(c.impressions, p.impressions)})`,
   ];
+  if (c.reach !== null) lines.push(`- Alcance: ${fmtInt(c.reach)} pessoas${p.reach !== null ? ` vs ${fmtInt(p.reach)} (${fmtPct(c.reach, p.reach)})` : ''}`);
   if (c.linkClicks !== null) {
     lines.push(`- Cliques no link: ${fmtInt(c.linkClicks)} vs ${fmtInt(p.linkClicks ?? 0)} (${fmtPct(c.linkClicks, p.linkClicks ?? 0)})`);
   } else {
@@ -56,7 +57,6 @@ function platformText(title: string, r: PlatformReport): string {
   if (c.messagingConversations !== null) {
     lines.push(`- Conversas iniciadas no WhatsApp: ${fmtInt(c.messagingConversations)} vs ${fmtInt(p.messagingConversations ?? 0)} (${fmtPct(c.messagingConversations, p.messagingConversations ?? 0)})`);
   }
-  if (c.videoViews) lines.push(`- Visualizações de vídeo: ${fmtInt(c.videoViews)} vs ${fmtInt(p.videoViews ?? 0)} (${fmtPct(c.videoViews, p.videoViews ?? 0)})`);
   if (c.revenue !== null) lines.push(`- Receita: ${fmtBRL(c.revenue)} vs ${fmtBRL(p.revenue ?? 0)} (${fmtPct(c.revenue, p.revenue ?? 0)})`);
   if (r.campaigns.length > 0) {
     lines.push('Campanhas da semana atual (contexto interno, não citar):');

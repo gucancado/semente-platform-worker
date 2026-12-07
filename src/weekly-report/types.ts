@@ -21,8 +21,6 @@ export type PlatformWeek = {
   addToCart: number | null;
   purchases: number | null;
   revenue: number | null;
-  saves?: number | null; // Pinterest: salvamentos de Pin
-  videoViews?: number | null; // Pinterest: visualizações de vídeo (3 s)
 };
 export type CampaignWeek = {
   name: string;
