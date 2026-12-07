@@ -18,6 +18,17 @@ test('planMonitorIngest: grupo copia só com linha do monitor E texto', () => {
   assert.equal(planMonitorIngest({ isMonitor: true, isGroup: true, hasMonitorRow: false, hasText: true }), 'none');
   assert.equal(planMonitorIngest({ isMonitor: true, isGroup: true, hasMonitorRow: true, hasText: false }), 'none');
 });
+test('planMonitorIngest: mídia sem texto também é copiada, mas só em grupo com linha do monitor', () => {
+  assert.equal(planMonitorIngest({ isMonitor: true, isGroup: true, hasMonitorRow: true, hasText: false, hasMedia: true }), 'copy');
+  assert.equal(planMonitorIngest({ isMonitor: true, isGroup: true, hasMonitorRow: false, hasText: false, hasMedia: true }), 'none');
+  assert.equal(planMonitorIngest({ isMonitor: true, isGroup: false, hasMonitorRow: false, hasText: false, hasMedia: true }), 'drop_dm');
+});
+test('buildMonitorCopy: campos de mídia só quando informados', () => {
+  const base = { channel: 'whatsapp', identifier: '+120363', author: '+5511', text: '[imagem]', eventId: 'E1', monitorPhone: '+55' };
+  assert.equal('media' in buildMonitorCopy(base), false);
+  const m = { kind: 'image', mime: 'image/jpeg', durationS: null, sizeBytes: 10, filename: null, status: 'pending' };
+  assert.deepEqual(buildMonitorCopy({ ...base, media: m }).media, m);
+});
 test('buildMonitorCopy: autor ausente vira telefone do monitor', () => {
   const r = buildMonitorCopy({ channel: 'whatsapp', identifier: '+120363', author: null, text: 'oi', eventId: 'E1', monitorPhone: '+553196039118' });
   assert.deepEqual(r, { agent: MONITOR_AGENT, channel: 'whatsapp', identifier: '+120363', author: '+553196039118', text: 'oi', evolution_event_id: 'E1' });

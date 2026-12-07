@@ -347,6 +347,9 @@ const EnvSchema = z.object({
   // não vira mensagem; foto com legenda vira texto puro). 'on' grava a mensagem com
   // marcador e baixa o arquivo pro R2. Números e porquês em src/whatsapp/media-policy.ts.
   WHATSAPP_MEDIA_MODE: z.enum(['off', 'on']).default('off'),
+  // Mídia (imagem, vídeo, documento E áudio, sem transcrição) nos grupos monitorados.
+  // Só vale com WHATSAPP_MEDIA_MODE=on. 'off' = grupo segue só com texto.
+  WHATSAPP_MEDIA_GROUPS: z.enum(['off', 'on']).default('off'),
   // Tipos BAIXADOS. Figurinha nunca é baixada (vira só marcador); áudio tem trilho próprio.
   WHATSAPP_MEDIA_KINDS: z.string().default('image,video,document')
     .transform((s) => s.split(',').map((k) => k.trim()).filter(Boolean))

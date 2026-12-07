@@ -18,6 +18,7 @@ import { emptyToUndefined } from './query-coerce.js';
 import { tenantContext } from './tenant-context.js';
 import { presignGet, whatsappMediaBucket } from '../integrations/r2.js';
 import { contentDisposition } from './media-policy.js';
+import { MONITOR_AGENT } from './group-monitors.js';
 
 /** Teto de pontos da série de /whatsapp/stats/timeseries (guarda pré-DB). */
 const MAX_BUCKETS = 200;
@@ -275,9 +276,29 @@ export function registerReadRoutes(
     if (!req.actingUser) return reply.code(400).send({ error: 'x-acting-user required' });
     const messageId = Number(req.params.messageId);
     if (Number.isNaN(messageId)) return reply.code(400).send({ error: 'messageId must be numeric' });
-    const { rows } = await deps.pool.query(`SELECT whatsapp_number_id, media_key, kind, media_filename FROM messages WHERE id=$1`, [messageId]);
+    const { rows } = await deps.pool.query(`SELECT whatsapp_number_id, agent, identifier, media_key, kind, media_filename FROM messages WHERE id=$1`, [messageId]);
     const m = rows[0];
-    if (!m || !m.whatsapp_number_id) return reply.code(404).send({ error: 'message not found' });
+    if (!m) return reply.code(404).send({ error: 'message not found' });
+    if (!m.whatsapp_number_id) {
+      // Mensagem do escopo do monitor de grupos (sem número): o workspace sai do
+      // VÍNCULO do grupo, e o gate é o mesmo da leitura do grupo (admin). Zero ou
+      // mais de um vínculo = sem escopo seguro, 404.
+      if (m.agent !== MONITOR_AGENT) return reply.code(404).send({ error: 'message not found' });
+      const linked = await deps.pool.query(
+        `SELECT linked_workspace_id FROM whatsapp_groups
+          WHERE agent = $1 AND jid = $2 AND linked_workspace_id IS NOT NULL LIMIT 2`,
+        [MONITOR_AGENT, m.identifier],
+      );
+      if (linked.rows.length !== 1) return reply.code(404).send({ error: 'message not found' });
+      const ws = String(linked.rows[0].linked_workspace_id);
+      if (!await gateAdmin(req, reply, ws, authz)) return;
+      if (!m.media_key) return reply.code(404).send({ error: 'no media' });
+      const groupUrl = await presignGet(m.media_key, 120, whatsappMediaBucket()!, {
+        contentDisposition: contentDisposition(m.kind, m.media_filename),
+      });
+      logAccess(deps.pool, { actor: req.actingUser, action: 'media_presign', workspaceId: ws, identifier: m.identifier });
+      return reply.send({ schema: 'whatsapp_v1', url: groupUrl });
+    }
     const num = await getNumber(deps.pool, Number(m.whatsapp_number_id));
     if (!num) return reply.code(404).send({ error: 'number not found' });
     if (!await gateMember(req, reply, num.workspaceId, authz)) return;

@@ -52,6 +52,29 @@ export function mediaIngestPlan(i: MediaIngestInput): MediaIngestPlan {
   return { record: true, status: 'pending' };
 }
 
+/**
+ * Mídia em GRUPO MONITORADO (escopo do monitor, cópia `ingest_source='backup'`).
+ * Chave própria (`groups`), desligada por padrão: os grupos internos ficaram de
+ * fora da mig 067 por custo de armazenamento, e entraram em 2026-12 a pedido do
+ * Gustavo, pra conversa do grupo no painel mostrar foto, áudio e arquivo.
+ *
+ * Difere do plano de DM em um ponto: ÁUDIO entra aqui (só o arquivo, pra tocar no
+ * painel — sem transcrição, que é o trilho de DM e custa OpenAI). O teto por
+ * arquivo e a regra da figurinha são os mesmos.
+ */
+export function groupMediaIngestPlan(i: Omit<MediaIngestInput, 'isGroup'> & { groups: 'off' | 'on' }): MediaIngestPlan {
+  if (i.mode !== 'on' || i.groups !== 'on' || !i.media) return { record: false };
+  const kind = i.media.kind;
+  if (kind === 'sticker') return { record: true, status: 'skipped_policy' };
+  if (kind !== 'audio' && !(i.kinds as readonly string[]).includes(kind)) {
+    return { record: true, status: 'skipped_policy' };
+  }
+  if (i.media.sizeBytes != null && i.media.sizeBytes > i.maxBytes) {
+    return { record: true, status: 'skipped_size' };
+  }
+  return { record: true, status: 'pending' };
+}
+
 const LABEL: Record<Exclude<MediaKind, 'audio'>, string> = {
   image: 'imagem',
   video: 'vídeo',
@@ -98,6 +121,10 @@ const EXT_BY_MIME: Record<string, string> = {
   'video/mp4': 'mp4',
   'video/3gpp': '3gp',
   'video/quicktime': 'mov',
+  'audio/ogg': 'ogg',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/aac': 'aac',
   'application/pdf': 'pdf',
   'text/plain': 'txt',
   'text/csv': 'csv',

@@ -5,6 +5,7 @@ import {
   cleanFilename,
   contentDisposition,
   mediaExtension,
+  groupMediaIngestPlan,
   mediaIngestPlan,
   mediaMessageText,
   mediaObjectKey,
@@ -46,6 +47,37 @@ test('tamanho desconhecido não recusa — o teto é conferido depois do downloa
 test('figurinha e tipo fora da lista viram só marcador', () => {
   assert.deepEqual(mediaIngestPlan(input({ media: media({ kind: 'sticker' }) })), { record: true, status: 'skipped_policy' });
   assert.deepEqual(mediaIngestPlan(input({ media: media({ kind: 'video' }), kinds: ['image'] })), { record: true, status: 'skipped_policy' });
+});
+
+// ── groupMediaIngestPlan (grupos monitorados) ───────────────────────────────
+
+const groupInput = (over: Partial<Parameters<typeof groupMediaIngestPlan>[0]> = {}) => ({
+  mode: 'on' as const, groups: 'on' as const, media: media(), maxBytes: 16 * MB,
+  kinds: ['image', 'video', 'document'] as const, ...over,
+});
+test('grupo: desligado em qualquer das duas chaves não grava nada', () => {
+  assert.deepEqual(groupMediaIngestPlan(groupInput({ groups: 'off' })), { record: false });
+  assert.deepEqual(groupMediaIngestPlan(groupInput({ mode: 'off' })), { record: false });
+  assert.deepEqual(groupMediaIngestPlan(groupInput({ media: null })), { record: false });
+});
+test('grupo: imagem e ÁUDIO dentro do teto são baixados', () => {
+  assert.deepEqual(groupMediaIngestPlan(groupInput()), { record: true, status: 'pending' });
+  assert.deepEqual(
+    groupMediaIngestPlan(groupInput({ media: media({ kind: 'audio', mime: 'audio/ogg' }) })),
+    { record: true, status: 'pending' },
+  );
+});
+test('grupo: figurinha e tipo fora da lista viram só marcador; teto vale também pra áudio', () => {
+  assert.deepEqual(groupMediaIngestPlan(groupInput({ media: media({ kind: 'sticker' }) })), { record: true, status: 'skipped_policy' });
+  assert.deepEqual(groupMediaIngestPlan(groupInput({ media: media({ kind: 'video' }), kinds: ['image'] })), { record: true, status: 'skipped_policy' });
+  assert.deepEqual(
+    groupMediaIngestPlan(groupInput({ media: media({ kind: 'audio', sizeBytes: 20 * MB }) })),
+    { record: true, status: 'skipped_size' },
+  );
+});
+test('áudio de grupo: marcador e extensão do arquivo', () => {
+  assert.equal(mediaMessageText(media({ kind: 'audio' }), null), '[áudio]');
+  assert.equal(mediaExtension('audio/ogg; codecs=opus', null), 'ogg');
 });
 
 // ── Texto da mensagem ───────────────────────────────────────────────────────

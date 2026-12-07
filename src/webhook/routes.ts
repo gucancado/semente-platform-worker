@@ -17,7 +17,7 @@ import { createTask } from '../bloquim/client.js';
 import { computeScheduledAt } from '../triggers/quiet-hours.js';
 import { agentsToTrigger, quarantineUnknownInstance } from '../whatsapp/reaction.js';
 import { detectAndTagSource } from '../whatsapp/source-signals.js';
-import { mediaIngestPlan, mediaMessageText } from '../whatsapp/media-policy.js';
+import { groupMediaIngestPlan, mediaIngestPlan, mediaMessageText } from '../whatsapp/media-policy.js';
 import { insertWhatsappMediaJob } from '../whatsapp/media-jobs.js';
 import { loadMonitors, monitorForInstance, planMonitorIngest, hasMonitorGroupRow, buildMonitorCopy, insertMonitorCopy } from '../whatsapp/group-monitors.js';
 import { extractProbeCode, ownCloudMatch, ownCloudText } from '../whatsapp/own-cloud.js';
@@ -249,11 +249,34 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
         try {
           const hasRow = await hasMonitorGroupRow(pool, msg.identifier);
           const text = msg.messageText ?? null;
-          if (planMonitorIngest({ isMonitor: true, isGroup: true, hasMonitorRow: hasRow, hasText: !!text }) === 'copy') {
-            await insertMonitorCopy(pool, buildMonitorCopy({
+          // Mídia do grupo (WHATSAPP_MEDIA_GROUPS=on): a cópia nasce com marcador e
+          // campos de mídia, e o arquivo é baixado pela fila. Desligada, `record` é
+          // false e a cópia segue idêntica à de antes (só texto).
+          const groupMedia = groupMediaIngestPlan({
+            mode: config.WHATSAPP_MEDIA_MODE, groups: config.WHATSAPP_MEDIA_GROUPS,
+            media: msg.media, maxBytes: config.WHATSAPP_MEDIA_MAX_BYTES, kinds: config.WHATSAPP_MEDIA_KINDS,
+          });
+          const media = groupMedia.record && msg.media ? { parsed: msg.media, status: groupMedia.status } : null;
+          if (planMonitorIngest({ isMonitor: true, isGroup: true, hasMonitorRow: hasRow, hasText: !!text, hasMedia: !!media }) === 'copy') {
+            const copy = await insertMonitorCopy(pool, buildMonitorCopy({
               channel: msg.channel, identifier: msg.identifier, author: msg.author ?? null,
-              text: text!, eventId: msg.rawEventId, monitorPhone: monitor.phone,
+              text: media ? mediaMessageText(media.parsed, text) : text!,
+              eventId: msg.rawEventId, monitorPhone: monitor.phone,
+              media: media ? {
+                kind: media.parsed.kind, mime: media.parsed.mime, durationS: media.parsed.durationS,
+                sizeBytes: media.parsed.sizeBytes, filename: media.parsed.filename, status: media.status,
+              } : undefined,
             }));
+            // Job em TODA entrega (não só na que inseriu): cobre a queda entre a cópia
+            // e o job, e o outro monitor vira um segundo caminho de download. O job é
+            // único por (número, evento) e o serviço ignora mensagem já resolvida.
+            if (media?.status === 'pending' && copy.id != null && resolved.numberId != null) {
+              await insertWhatsappMediaJob(pool, {
+                message_id: copy.id, whatsapp_number_id: resolved.numberId, workspace_id: null,
+                instance: msg.instance, evolution_event_id: msg.rawEventId, kind: media.parsed.kind,
+                raw_envelope: (req.body as any)?.data ?? {},
+              });
+            }
           }
         } catch (err) {
           req.log.warn({ err: (err as Error).message, slot: monitor.slot }, 'cópia p/ escopo do monitor falhou — webhook segue');

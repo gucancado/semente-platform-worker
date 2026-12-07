@@ -75,17 +75,24 @@ export function monitorForInstance(monitors: GroupMonitor[], instance: string): 
 
 export type MonitorIngestPlan = 'drop_dm' | 'copy' | 'none';
 
-export function planMonitorIngest(p: { isMonitor: boolean; isGroup: boolean; hasMonitorRow: boolean; hasText: boolean; keepDms?: boolean }): MonitorIngestPlan {
+/** `hasMedia` = mídia que o plano de grupo mandou gravar (mensagem sem texto também é copiada). */
+export function planMonitorIngest(p: { isMonitor: boolean; isGroup: boolean; hasMonitorRow: boolean; hasText: boolean; hasMedia?: boolean; keepDms?: boolean }): MonitorIngestPlan {
   if (!p.isMonitor) return 'none';
   if (!p.isGroup) return p.keepDms ? 'none' : 'drop_dm';
-  return p.hasMonitorRow && p.hasText ? 'copy' : 'none';
+  return p.hasMonitorRow && (p.hasText || !!p.hasMedia) ? 'copy' : 'none';
 }
+
+/** Campos de mídia da cópia (grupo com WHATSAPP_MEDIA_GROUPS=on). Ausente = texto puro. */
+export type MonitorCopyMedia = {
+  kind: string; mime: string | null; durationS: number | null; sizeBytes: number | null; filename: string | null; status: string;
+};
 
 export type MonitorCopyRow = {
   agent: string; channel: string; identifier: string; author: string | null; text: string; evolution_event_id: string;
+  media?: MonitorCopyMedia;
 };
 
-export function buildMonitorCopy(p: { channel: string; identifier: string; author: string | null; text: string; eventId: string; monitorPhone: string }): MonitorCopyRow {
+export function buildMonitorCopy(p: { channel: string; identifier: string; author: string | null; text: string; eventId: string; monitorPhone: string; media?: MonitorCopyMedia }): MonitorCopyRow {
   return {
     agent: MONITOR_AGENT,
     channel: p.channel,
@@ -94,6 +101,7 @@ export function buildMonitorCopy(p: { channel: string; identifier: string; autho
     author: p.author ?? p.monitorPhone,
     text: p.text,
     evolution_event_id: p.eventId,
+    ...(p.media ? { media: p.media } : {}),
   };
 }
 
@@ -103,17 +111,31 @@ export async function hasMonitorGroupRow(pool: Pool, jid: string): Promise<boole
 }
 
 /** Dedup pelo índice uq_messages_inbound_event (agent, evolution_event_id): quem
- *  chegar primeiro fica; os demais caem no DO NOTHING. */
-export async function insertMonitorCopy(pool: Pool, row: MonitorCopyRow): Promise<{ inserted: boolean }> {
+ *  chegar primeiro fica; os demais caem no DO NOTHING.
+ *
+ *  `id` vem também na reentrega (SELECT da linha que já existe): a fila de download
+ *  da mídia precisa dele quando a 1ª entrega gravou a cópia e caiu antes do job, e
+ *  quando o OUTRO monitor entrega o mesmo evento (o job dele é a redundância). */
+export async function insertMonitorCopy(pool: Pool, row: MonitorCopyRow): Promise<{ inserted: boolean; id: number | null }> {
+  const m = row.media;
   const { rows } = await pool.query(
     `INSERT INTO messages (agent, project, channel, identifier, author, direction, text, evolution_event_id,
-                           whatsapp_number_id, workspace_id, ingest_source)
-     VALUES ($1, NULL, $2, $3, $4, 'inbound', $5, $6, NULL, NULL, 'backup')
+                           whatsapp_number_id, workspace_id, ingest_source,
+                           kind, media_mime, media_duration_s, media_size_bytes, media_filename, media_status)
+     VALUES ($1, NULL, $2, $3, $4, 'inbound', $5, $6, NULL, NULL, 'backup',
+             COALESCE($7, 'text'), $8, $9, $10, $11, $12)
      ON CONFLICT (agent, evolution_event_id)
        WHERE direction = 'inbound' AND evolution_event_id IS NOT NULL
        DO NOTHING
      RETURNING id`,
-    [row.agent, row.channel, row.identifier, row.author, row.text, row.evolution_event_id],
+    [row.agent, row.channel, row.identifier, row.author, row.text, row.evolution_event_id,
+      m?.kind ?? null, m?.mime ?? null, m?.durationS ?? null, m?.sizeBytes ?? null, m?.filename ?? null, m?.status ?? null],
   );
-  return { inserted: rows.length > 0 };
+  if (rows[0]) return { inserted: true, id: Number(rows[0].id) };
+  if (!m) return { inserted: false, id: null };
+  const existing = await pool.query(
+    `SELECT id FROM messages WHERE agent = $1 AND evolution_event_id = $2 AND direction = 'inbound' LIMIT 1`,
+    [row.agent, row.evolution_event_id],
+  );
+  return { inserted: false, id: existing.rows[0] ? Number(existing.rows[0].id) : null };
 }
