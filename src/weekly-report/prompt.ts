@@ -10,7 +10,7 @@ export const WEEKLY_REPORT_SYSTEM = `Você é analista de tráfego pago da agên
 Responda SOMENTE com um JSON válido, sem texto antes ou depois e sem markdown, neste formato:
 {"leitura": string, "pergunta": string, "pontosExtras": string[]}
 
-Campos (os destaques por campanha são montados pelo código; não escreva lista de campanhas):
+Campos:
 - leitura: de 2 a 3 frases curtas (no máximo 60 palavras) em tom de conversa com o cliente: o que mudou na semana contra a anterior, a causa provável e o próximo passo.
 - pergunta: UMA pergunta curta ao cliente, útil para a próxima semana (por exemplo sobre qualidade dos contatos, promoção, sazonalidade ou disponibilidade de agenda).
 - pontosExtras: no máximo UM ponto para a equipe conferir INTERNAMENTE antes de enviar (o cliente não vê), em até 12 palavras, e só se for grave: rastreamento quebrado com investimento rodando, número que contradiz o resto a ponto de o relatório estar errado, ou cliente insatisfeito com pendência prometida. Na maioria das semanas a lista fica vazia. Não repita saldo, conexão ou conversão zerada (o código já aponta) nem sugestões de otimização.
@@ -21,6 +21,7 @@ Regras:
 - Não mencione verificações internas, saldo, recarga, alertas ou problemas de conexão na leitura nem na pergunta; isso vai só em pontosExtras.
 - Se os dados forem escassos ou a semana não tiver nada relevante, diga isso com honestidade em vez de forçar uma conclusão.
 - O Google registra vendas com atraso, então números do Google da semana ainda podem subir; não trate queda recente do Google como definitiva.
+- Na leitura e na pergunta, fale do resultado da conta e das plataformas (Meta, Google, Pinterest, WhatsApp). Nunca cite campanha, conjunto, público ou anúncio específico, nem números deles: o cliente não recebe dados por campanha. A lista de campanhas abaixo é contexto interno, só para você entender a causa do que mudou.
 - Campanha marcada como (objetivo: alcance) não busca conversão: julgue pelo alcance e pela frequência, nunca como "sem vendas" ou "sem resultado".
 - Não presuma gênero do cliente.`;
 
@@ -55,9 +56,10 @@ function platformText(title: string, r: PlatformReport): string {
   if (c.messagingConversations !== null) {
     lines.push(`- Conversas iniciadas no WhatsApp: ${fmtInt(c.messagingConversations)} vs ${fmtInt(p.messagingConversations ?? 0)} (${fmtPct(c.messagingConversations, p.messagingConversations ?? 0)})`);
   }
+  if (c.videoViews) lines.push(`- Visualizações de vídeo: ${fmtInt(c.videoViews)} vs ${fmtInt(p.videoViews ?? 0)} (${fmtPct(c.videoViews, p.videoViews ?? 0)})`);
   if (c.revenue !== null) lines.push(`- Receita: ${fmtBRL(c.revenue)} vs ${fmtBRL(p.revenue ?? 0)} (${fmtPct(c.revenue, p.revenue ?? 0)})`);
   if (r.campaigns.length > 0) {
-    lines.push('Campanhas da semana atual:');
+    lines.push('Campanhas da semana atual (contexto interno, não citar):');
     for (const k of r.campaigns) {
       const res = k.conversions.map(convText).join('; ') || 'sem conversões';
       const msg = k.messagingConversations !== null ? `; conversas iniciadas: ${fmtInt(k.messagingConversations)}` : '';

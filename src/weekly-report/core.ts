@@ -2,7 +2,7 @@
 // O código monta a mensagem a partir de números; a IA só fornece trechos de texto (AiText).
 import { addDays, saoPauloParts } from '../weekly-context/core.js';
 import type {
-  AiText, CampaignWeek, ConvValue, PlatformReport, PlatformWeek, WeeklyReportNumbers, WhatsappWeek,
+  AiText, ConvValue, PlatformReport, PlatformWeek, WeeklyReportNumbers, WhatsappWeek,
 } from './types.js';
 
 export type { AiText, WhatsappWeek } from './types.js';
@@ -94,8 +94,6 @@ function revenueLine(cur: PlatformWeek, prev: PlatformWeek): string | null {
   return line;
 }
 
-const MAX_META_CAMPAIGN_LINES = 4;
-
 // Objetivos da Meta em que a campanha não busca conversão: julgar por alcance, não por "sem vendas".
 const AWARENESS_OBJECTIVES = new Set([
   'OUTCOME_AWARENESS', 'BRAND_AWARENESS', 'REACH', 'VIDEO_VIEWS', 'OUTCOME_ENGAGEMENT', 'POST_ENGAGEMENT', 'PAGE_LIKES',
@@ -105,46 +103,9 @@ export function isAwarenessObjective(o: string | null | undefined): boolean {
   return !!o && AWARENESS_OBJECTIVES.has(o.toUpperCase());
 }
 
-function awarenessLine(k: CampaignWeek): string {
-  if (k.reach && k.reach > 0) {
-    return `- ${k.name}: ${fmtInt(k.reach)} pessoas alcançadas com ${fmtBRL(k.spend)} (${fmtBRL((k.spend / k.reach) * 1000)} por mil pessoas)`;
-  }
-  if (k.impressions && k.impressions > 0) {
-    return `- ${k.name}: ${fmtInt(k.impressions)} impressões com ${fmtBRL(k.spend)} (${fmtBRL((k.spend / k.impressions) * 1000)} por mil)`;
-  }
-  return `- ${k.name}: ${fmtBRL(k.spend)} investidos em alcance`;
-}
-
 /** "1 lead" / "2 leads": escolhe a forma pelo número. */
 export function plural(n: number, one: string, many: string): string {
   return `${fmtInt(n)} ${n === 1 ? one : many}`;
-}
-
-/**
- * Destaques por campanha da Meta, montados pelo código (a IA não escreve número):
- * até 4 campanhas com investimento, da maior para a menor, pela 1ª conversão
- * configurada (sem conversão configurada: conversas iniciadas, rótulo "conversas").
- */
-export function metaCampaignLines(n: WeeklyReportNumbers, r: PlatformReport): string[] {
-  const cfg = n.config.meta?.conversions[0] ?? null;
-  const label = (cfg?.label ?? 'conversas').trim().toLowerCase();
-  return r.campaigns
-    .filter((k) => k.spend > 0)
-    .sort((a, b) => b.spend - a.spend)
-    .slice(0, MAX_META_CAMPAIGN_LINES)
-    .map((k) => {
-      const value = cfg
-        ? (k.conversions.find((c) => c.actionType === cfg.actionType && c.label === cfg.label)
-          ?? k.conversions.find((c) => c.label === cfg.label))?.value ?? 0
-        : k.messagingConversations ?? 0;
-      const msgs = k.messagingConversations ?? 0;
-      if (value <= 0 && cfg && msgs > 0) {
-        return `- ${k.name}: ${plural(msgs, 'conversa iniciada', 'conversas iniciadas')} no WhatsApp a ${fmtBRL(k.spend / msgs)} cada`;
-      }
-      if (value <= 0 && isAwarenessObjective(k.objective)) return awarenessLine(k);
-      if (value <= 0) return `- ${k.name}: ${fmtBRL(k.spend)} investidos, sem ${label}`;
-      return `- ${k.name}: ${fmtInt(value)} ${value === 1 ? singularLabel(label) : label} a ${fmtBRL(k.spend / value)} cada`;
-    });
 }
 
 function metaBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
@@ -173,7 +134,6 @@ function metaBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
   if (n.config.meta?.showAddToCart && c.addToCart !== null) {
     lines.push(`Adições ao carrinho: ${fmtInt(c.addToCart)}${varOrEmpty(c.addToCart, p.addToCart)}`);
   }
-  lines.push(...metaCampaignLines(n, r));
   return lines.join('\n');
 }
 
@@ -206,6 +166,14 @@ function pinterestBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
     `Impressões: ${fmtInt(c.impressions)} (${fmtPct(c.impressions, p.impressions)})`,
     `Cliques: ${fmtInt(c.clicks)} (${fmtPct(c.clicks, p.clicks)})`,
   ];
+  if (c.videoViews) lines.push(`Visualizações de vídeo: ${fmtInt(c.videoViews)}${varOrEmpty(c.videoViews, p.videoViews ?? null)}`);
+  const ctr = (w: PlatformWeek) => (w.impressions > 0 ? (w.clicks / w.impressions) * 100 : null);
+  const cpc = (w: PlatformWeek) => (w.clicks > 0 ? w.spend / w.clicks : null);
+  const cpm = (w: PlatformWeek) => (w.impressions > 0 ? (w.spend / w.impressions) * 1000 : null);
+  const [ctrC, cpcC, cpmC] = [ctr(c), cpc(c), cpm(c)];
+  if (ctrC !== null) lines.push(`Taxa de cliques: ${fixed(ctrC, 2)}%${varOrEmpty(ctrC, ctr(p))}`);
+  if (cpcC !== null) lines.push(`Custo por clique: ${fmtBRL(cpcC)}${varOrEmpty(cpcC, cpc(p))}`);
+  if (cpmC !== null) lines.push(`Custo por mil impressões: ${fmtBRL(cpmC)}${varOrEmpty(cpmC, cpm(p))}`);
   if (c.saves) lines.push(`Salvamentos: ${fmtInt(c.saves)}${varOrEmpty(c.saves, p.saves ?? null)}`);
   for (const cv of c.conversions) lines.push(convLine(cv, p, true, false));
   // revenue só vem preenchida quando o painel decidiu que a conta é e-commerce.

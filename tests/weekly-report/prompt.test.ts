@@ -64,6 +64,7 @@ test('prompt: user traz números formatados, campanhas, WhatsApp, reuniões e co
   assert.match(user, /R\$ 1\.000,00/);
   assert.match(user, /\+50,0%/);
   assert.match(user, /Camp Alfa/);
+  assert.match(system, /Nunca cite campanha/);
   assert.match(user, /12 conversas novas/);
   assert.match(user, /Alinhamento: Falamos de verba/);
   assert.match(user, /Cliente pediu novo criativo\./);

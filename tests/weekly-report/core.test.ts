@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  reportWeek, fmtPct, fmtBRL, fmtInt, singularLabel, computeChecks, buildClientMessage, metaCampaignLines,
+  reportWeek, fmtPct, fmtBRL, fmtInt, singularLabel, computeChecks, buildClientMessage,
 } from '../../src/weekly-report/core.js';
 import type { WeeklyReportNumbers, PlatformWeek, WhatsappWeek, AiText } from '../../src/weekly-report/types.js';
 
@@ -164,32 +164,6 @@ const camp = (name: string, spend: number, cad: number | null, msg: number | nul
   conversions: cad === null ? [] : [{ label: 'Cadastros', actionType: 'lead', value: cad, spendBasis: spend }],
 });
 
-test('destaques da Meta saem do código: top 4 por investimento, nada da IA', () => {
-  const n = base();
-  n.meta!.campaigns = [
-    camp('Pequena', 50, 1), camp('Grande', 900, 18), camp('Zerada', 300, 0),
-    camp('Média', 400, 8), camp('Quinta', 100, 2), camp('Sem gasto', 0, 5),
-  ];
-  const m = buildClientMessage(n, null, ai, week);
-  assert.ok(!m.includes('Campanha A: 12 cadastros'));
-  assert.deepEqual(metaCampaignLines(n, n.meta!), [
-    '- Grande: 18 cadastros a R$ 50,00 cada',
-    '- Média: 8 cadastros a R$ 50,00 cada',
-    '- Zerada: R$ 300,00 investidos, sem cadastros',
-    '- Quinta: 2 cadastros a R$ 50,00 cada',
-  ]);
-  assert.ok(m.includes('- Grande: 18 cadastros a R$ 50,00 cada'));
-});
-
-test('destaques da Meta sem conversão configurada usam conversas iniciadas', () => {
-  const n = base({ config: { meta: { conversions: [] } } });
-  n.meta!.campaigns = [camp('Wpp', 200, null, 10), camp('Fria', 100, null, null)];
-  assert.deepEqual(metaCampaignLines(n, n.meta!), [
-    '- Wpp: 10 conversas a R$ 20,00 cada',
-    '- Fria: R$ 100,00 investidos, sem conversas',
-  ]);
-});
-
 test('resumo geral: conversas da Meta não somem por rótulo parecido do Google (NeuroImpulse)', () => {
   const n = base({
     config: { contactName: 'Ana', meta: { conversions: [{ label: 'Contatos pelo site', actionType: 'contact' }] },
@@ -213,42 +187,26 @@ test('resumo geral: rótulo idêntico entre plataformas soma numa linha', () => 
   assert.match(resumo, /^Conversas iniciadas no WhatsApp: 8$/m);
 });
 
-test('campanha de alcance sem conversão é julgada pelo alcance, não por "sem vendas"', () => {
+test('mensagem não traz linha por campanha', () => {
   const n = base();
-  n.meta!.campaigns = [
-    { ...camp('Alcance BH', 200, 0), objective: 'OUTCOME_AWARENESS', reach: 40000, impressions: 90000 },
-    { ...camp('Alcance sem reach', 100, 0), objective: 'REACH', reach: null, impressions: 50000 },
-    { ...camp('Vendas', 150, 0), objective: 'OUTCOME_SALES', reach: 1000, impressions: 2000 },
-    { ...camp('Alcance que converteu', 90, 3), objective: 'OUTCOME_AWARENESS', reach: 9000 },
-  ];
-  assert.deepEqual(metaCampaignLines(n, n.meta!), [
-    '- Alcance BH: 40.000 pessoas alcançadas com R$ 200,00 (R$ 5,00 por mil pessoas)',
-    '- Vendas: R$ 150,00 investidos, sem cadastros',
-    '- Alcance sem reach: 50.000 impressões com R$ 100,00 (R$ 2,00 por mil)',
-    '- Alcance que converteu: 3 cadastros a R$ 30,00 cada',
-  ]);
+  n.meta!.campaigns = [camp('Grande', 900, 18), camp('Wpp', 200, null, 10)];
+  const m = buildClientMessage(n, null, ai, week);
+  assert.ok(!m.includes('Grande') && !m.includes('Wpp') && !m.includes('Campanha A'));
+  assert.match(m, /Cadastros: 20/);
 });
 
-test('plural: 1 cadastro, 1 conversa nova, 1 lead', () => {
+test('plural: 1 conversa nova, 1 lead', () => {
   const n = base();
-  n.meta!.campaigns = [camp('Uma', 40, 1)];
-  assert.deepEqual(metaCampaignLines(n, n.meta!), ['- Uma: 1 cadastro a R$ 40,00 cada']);
   const wa = { connected: true, numbers: [], current: { newConversations: 1, leads: 1, qualified: 0, won: 1 }, previous: { newConversations: 2 }, topTags: [] };
   const m = buildClientMessage(n, wa, ai, week);
   assert.match(m, /1 conversa nova \(-50,0%\), 1 lead, 0 qualificados e 1 fechado\./);
 });
 
-test('campanha de WhatsApp (objetivo engajamento) sem a conversão configurada mostra as conversas, não alcance', () => {
-  const n = base();
-  n.meta!.campaigns = [{ ...camp('Wpp NOVA', 55, 0, 11), objective: 'OUTCOME_ENGAGEMENT', reach: 1593 }];
-  assert.deepEqual(metaCampaignLines(n, n.meta!), ['- Wpp NOVA: 11 conversas iniciadas no WhatsApp a R$ 5,00 cada']);
-});
-
 test('Pinterest: bloco próprio, entra no investimento total, nos checks e no saldo', () => {
   const n = base({
     pinterest: {
-      current: pw({ spend: 210.76, impressions: 81025, clicks: 202, linkClicks: 202, conversions: [conv('Compras', 2, 210.76)], revenue: 400, saves: 15 }),
-      previous: pw({ spend: 180, impressions: 70000, clicks: 150, linkClicks: 150, conversions: [conv('Compras', 1, 180)], revenue: 150, saves: 10 }),
+      current: pw({ spend: 210.76, impressions: 81025, clicks: 202, linkClicks: 202, conversions: [conv('Compras', 2, 210.76)], revenue: 400, saves: 15, videoViews: 26953 }),
+      previous: pw({ spend: 180, impressions: 70000, clicks: 150, linkClicks: 150, conversions: [conv('Compras', 1, 180)], revenue: 150, saves: 10, videoViews: 26528 }),
       campaigns: [], graph: null, graphError: null,
     },
     balances: [{ platform: 'pinterest_ads', display: 'R$ 50', runwayDays: 2.4 }],
@@ -257,6 +215,10 @@ test('Pinterest: bloco próprio, entra no investimento total, nos checks e no sa
   const bloco = m.slice(m.indexOf('*Pinterest Ads*'), m.indexOf('*Resumo geral*'));
   assert.match(bloco, /Investimento: R\$ 210,76 \(\+17,1%\)/);
   assert.match(bloco, /Impressões: 81\.025/);
+  assert.match(bloco, /Visualizações de vídeo: 26\.953 \(\+1,6%\)/);
+  assert.match(bloco, /Taxa de cliques: 0,25% \(/);
+  assert.match(bloco, /Custo por clique: R\$ 1,04 \(-13,1%\)/);
+  assert.match(bloco, /Custo por mil impressões: R\$ 2,60 \(/);
   assert.match(bloco, /Salvamentos: 15/);
   assert.match(bloco, /Compras: 2/);
   assert.match(bloco, /Receita R\$ 400,00/);
