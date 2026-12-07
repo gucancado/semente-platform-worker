@@ -57,6 +57,11 @@ if [ -f "${BEEADS_DIR}/speaker-activity.mjs" ] && [ -s "${BEEADS_DIR}/speaker-to
   export BEEADS_SPEAKER_URL="${BEEADS_SPEAKER_URL:-https://agentes-worker.beeads.com.br/meetings-collect/speaker-activity}"
   BEEADS_SPEAKER_TOKEN="$(tr -d '\r\n' < "${BEEADS_DIR}/speaker-token")"
   export BEEADS_SPEAKER_TOKEN
+  # 5. Queda da sessão Google percebida na própria tentativa (ops/vexa/session-guard.mjs).
+  if [ -f "${BEEADS_DIR}/session-guard.mjs" ]; then
+    export BEEADS_SESSION_URL="${BEEADS_SESSION_URL:-https://agentes-worker.beeads.com.br/meetings-collect/bot-session-dead}"
+    exec node --import "file://${BEEADS_DIR}/session-guard.mjs" --import "file://${BEEADS_DIR}/speaker-activity.mjs" dist/index.js
+  fi
   exec node --import "file://${BEEADS_DIR}/speaker-activity.mjs" dist/index.js
 fi
 exec node dist/index.js

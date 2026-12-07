@@ -69,3 +69,26 @@ export async function requestBotLogin(pool: Pool, actingUser: string): Promise<B
   );
   return getBotSession(pool);
 }
+
+/** `login_requested_by` do pedido automático: o cron do host (login-request.sh) usa
+ *  este valor para saber que, além de abrir o link, tem de avisar no WhatsApp. */
+export const AUTO_LOGIN_REQUESTER = 'auto:sessao-caiu';
+
+/**
+ * O bot percebeu que a sessão Google caiu (ops/vexa/session-guard.mjs). Grava a
+ * queda e pede o link de login. `disarmed` = foi ESTE bot que tirou a sentinela,
+ * logo a sessão estava armada até agora, mesmo que o banco dissesse o contrário.
+ * Segundo bot da mesma queda não move `since` nem pede outro link/aviso.
+ */
+export async function markBotSessionDead(
+  pool: Pool, a: { disarmed: boolean; meetingId: number | null },
+): Promise<{ fell: boolean }> {
+  const { rowCount } = await pool.query(
+    `UPDATE meeting_bot_session
+        SET state = 'disconnected', since = NOW(), checked_at = NOW(), detail = $2,
+            login_requested_at = NOW(), login_requested_by = $3, login_error = NULL
+      WHERE id = 1 AND (state <> 'disconnected' OR $1::boolean)`,
+    [a.disarmed, `queda percebida pelo bot (vexa ${a.meetingId ?? '?'})`, AUTO_LOGIN_REQUESTER],
+  );
+  return { fell: (rowCount ?? 0) > 0 };
+}

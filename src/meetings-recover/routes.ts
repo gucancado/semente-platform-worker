@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { insertSpeakerActivity } from './db.js';
 import { parseSpeakerActivityBody } from './speaker-activity.js';
+import { markBotSessionDead } from '../meetings-collect/bot-session.js';
 
 function tokenOk(got: unknown, want: string): boolean {
   if (typeof got !== 'string') return false;
@@ -36,5 +37,20 @@ export function registerSpeakerActivityRoute(app: FastifyInstance, deps: { pool:
     if (vexaId == null) return reply.code(404).send({ error: 'meeting_not_found' });
     const n = await insertSpeakerActivity(deps.pool, vexaId, parsed.events);
     return reply.send({ ok: true, inserted: n });
+  });
+}
+
+/**
+ * `POST /meetings-collect/bot-session-dead` — o bot avisa que a sessão Google caiu
+ * (ops/vexa/session-guard.mjs). Mesmo token do speaker-activity: mesmo chamador.
+ */
+export function registerBotSessionDeadRoute(app: FastifyInstance, deps: { pool: Pool; token: string }): void {
+  app.post('/meetings-collect/bot-session-dead', async (req: any, reply) => {
+    if (!tokenOk(req.headers['x-speaker-token'], deps.token)) return reply.code(401).send({ error: 'unauthorized' });
+    const id = req.body?.meeting_id;
+    const meetingId = Number.isSafeInteger(id) && id > 0 ? (id as number) : null;
+    const r = await markBotSessionDead(deps.pool, { disarmed: req.body?.disarmed === true, meetingId });
+    req.log?.warn?.({ vexa_meeting_id: meetingId, ...r }, 'bot de reuniões: sessão Google caiu');
+    return reply.send({ ok: true, ...r });
   });
 }

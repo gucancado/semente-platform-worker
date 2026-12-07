@@ -55,7 +55,7 @@ import { startWeeklyReportPoller } from './weekly-report/poller.js';
 import { defaultWeeklyReportDeps } from './weekly-report/service.js';
 import { startMeetingsAudioPoller } from './meetings-audio/poller.js';
 import { startMeetingsRecoverPoller } from './meetings-recover/poller.js';
-import { registerSpeakerActivityRoute } from './meetings-recover/routes.js';
+import { registerBotSessionDeadRoute, registerSpeakerActivityRoute } from './meetings-recover/routes.js';
 import { startOpenAIHealth } from './openai-health/start.js';
 import { r2Configured } from './integrations/r2.js';
 import { startCreationPoller } from './whatsapp/opportunity-pipeline.js';
@@ -242,6 +242,7 @@ async function main() {
   if (meetingsEnabled && config.MEETINGS_SPEAKER_TOKEN) {
     await app.register(async (scope) => {
       registerSpeakerActivityRoute(scope, { pool, token: config.MEETINGS_SPEAKER_TOKEN! });
+      registerBotSessionDeadRoute(scope, { pool, token: config.MEETINGS_SPEAKER_TOKEN! });
     });
   }
 
