@@ -9,7 +9,7 @@
  *     opp_tag_id repassados nas posições certas do array de params.
  *   - getStats → byOpportunityStatus / byQualification / byOpportunityTag contam
  *     LINHAS de whatsapp_opportunities (nunca reusam os CTEs de thread).
- *   - getTimeseries → `oportunidades` deriva de created_at por bucket; `ganhas`
+ *   - getTimeseries → `oportunidades` = leads qualificados do bucket; `ganhas`
  *     de closed_at com status='ganho' por bucket.
  *
  * Estes módulos (read-queries/stats/timeseries) NÃO carregam o env do servidor —
@@ -367,28 +367,28 @@ test('getStats: sem opps → os 4 records de opp vêm vazios (aditivo, não queb
 });
 
 // =============================================================================
-// getTimeseries — oportunidades (created_at) + ganhas (closed_at, status='ganho')
+// getTimeseries — oportunidades (leads qualificados) + ganhas (closed_at, status='ganho')
 // =============================================================================
 
 test('getTimeseries: mapeia oportunidades e ganhas por bucket', async () => {
-  const { pool } = fakePool(() => [
+  const { pool } = fakePool((text) => !/opportunity_won/.test(text) ? [] : [
     { bucket: '2026-07-01', total: 5, leads: 3, oportunidades: 2, ganhas: 1 },
     { bucket: '2026-07-02', total: 0, leads: 0, oportunidades: 0, ganhas: 0 },
   ]);
   const { series } = await getTimeseries(pool, { workspaceId: 'ws-1', numberId: 1, since: '2026-07-01T03:00:00Z', until: '2026-07-03T02:59:59Z', bucket: 'day' });
   assert.equal(series.length, 2);
-  assert.deepEqual(series[0], { bucketStart: '2026-07-01', total: 5, leads: 3, oportunidades: 2, ganhas: 1 });
+  assert.deepEqual(series[0], { bucketStart: '2026-07-01', total: 5, leads: 3, oportunidades: 2, ganhas: 1, aiCostUsd: 0 });
   assert.equal(series[1].oportunidades, 0);
   assert.equal(series[1].ganhas, 0);
 });
 
-test('getTimeseries: oportunidades deriva de created_at; ganhas de closed_at + status=ganho', async () => {
+test('getTimeseries: oportunidades é subconjunto de leads; ganhas de closed_at + status=ganho', async () => {
   const { pool, calls } = fakePool(() => []);
   await getTimeseries(pool, { workspaceId: 'ws-1', since: '2026-07-01T03:00:00Z', until: '2026-07-31T02:59:59Z', bucket: 'day' });
   const sql = calls[0].text;
-  // oportunidades = COUNT por bucket de created_at
-  assert.match(sql, /opportunity_created AS \([\s\S]*FROM whatsapp_opportunities o[\s\S]*o\.created_at >= \$3::timestamptz/);
-  assert.match(sql, /COUNT\(\*\)::int AS oportunidades/);
+  // oportunidades = leads do bucket com oportunidade qualificada (nunca > leads)
+  assert.match(sql, /FILTER \(WHERE tm\.is_lead = TRUE AND tk\.identifier IN \([\s\S]*?is_qualified = TRUE[\s\S]*?AS oportunidades/);
+  assert.doesNotMatch(sql, /opportunity_created/);
   // ganhas = COUNT por bucket de closed_at com status='ganho'
   assert.match(sql, /opportunity_won AS \([\s\S]*o\.status = 'ganho'[\s\S]*o\.closed_at >= \$3::timestamptz/);
   assert.match(sql, /COUNT\(\*\)::int AS ganhas/);
@@ -400,7 +400,7 @@ test('getTimeseries: derivação antiga por bucket de atividade também usa a en
   const { pool, calls } = fakePool(() => []);
   await getTimeseries(pool, { workspaceId: 'ws-1', since: '2026-07-01T03:00:00Z', until: '2026-07-31T02:59:59Z', bucket: 'day', periodBasis: 'activity' });
   const sql = calls[0].text;
-  assert.match(sql, /opportunity_created AS/);
+  assert.match(sql, /FILTER \(WHERE tm\.is_lead = TRUE AND tk\.identifier IN/);
   assert.match(sql, /opportunity_won AS/);
   assert.doesNotMatch(sql, /FILTER \(WHERE tm\.lead_stage IN/);
 });

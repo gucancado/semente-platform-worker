@@ -21,7 +21,7 @@
 
 import type { Pool } from 'pg';
 // Escopo de workspace ($1) — autoridade única em sql-scope.ts.
-import { WORKSPACE_NUMBERS } from './sql-scope.js';
+import { WORKSPACE_NUMBERS, QUALIFIED_THREADS } from './sql-scope.js';
 
 export type Stats = {
   /** Total distinct thread identifiers in scope. */
@@ -34,6 +34,20 @@ export type Stats = {
    * MUDANÇA v3: is_lead NULL NÃO conta mais como lead — virou o bucket `indefinido`.
    */
   byLeadStatus: { lead: number; not_lead: number; indefinido: number };
+  /**
+   * Leads QUALIFICADOS: subconjunto de `byLeadStatus.lead` (mesmas conversas, mesma
+   * janela) com oportunidade qualificada ou ganha. É o número "Oportunidades" do
+   * painel. NÃO é a soma de `byOpportunityStatus`, que conta todo cartão do board,
+   * inclusive conversa ainda sem triagem. Ver QUALIFIED_THREADS.
+   */
+  oportunidades: number;
+  /**
+   * Conversas EM ABERTO AGORA (cartões em_andamento do board, DM-only), por etapa e
+   * CUMULATIVO: contatos ⊇ leads ⊇ oportunidades. Snapshot vivo: ignora a janela de
+   * período e `kind`. `contatos` inclui o que ainda não foi triado (triage.queue) e
+   * exclui não-lead; há no máximo uma oportunidade aberta por conversa (mig 060).
+   */
+  abertos: { contatos: number; leads: number; oportunidades: number };
   /**
    * Threads per lead_stage value.
    * Key "null" = no stage set (IS NULL in DB).
@@ -245,6 +259,8 @@ export async function getStats(
        COALESCE(SUM(CASE WHEN is_group THEN 1 ELSE 0 END), 0)::int AS group_count,
        COALESCE(SUM(CASE WHEN NOT is_group THEN 1 ELSE 0 END), 0)::int AS dm_count,
        COUNT(*) FILTER (WHERE kind_match AND tm_is_lead = TRUE)::int AS lead_count,
+       COUNT(*) FILTER (WHERE kind_match AND tm_is_lead = TRUE
+         AND identifier IN ${QUALIFIED_THREADS})::int AS oportunidade_count,
        COUNT(*) FILTER (WHERE kind_match AND tm_is_lead = FALSE)::int AS not_lead_count,
        COUNT(*) FILTER (WHERE kind_match AND tm_is_lead IS NULL)::int AS indefinido_count
      FROM (
@@ -284,7 +300,7 @@ export async function getStats(
     params,
   );
 
-  // ── (1b) triage.queue — coluna `novas_conversas` do board (spec §5/§10) ───────
+  // ── (1b) `abertos` (etapas em aberto agora) + triage.queue — coluna `novas_conversas` do board (spec §5/§10) ───────
   // REDEFINIDA na v3: opps `em_andamento` de threads DM cujo is_lead IS NULL (não
   // triadas). Query PRÓPRIA em whatsapp_opportunities — NÃO reusa threads_in_period/
   // threads_scoped (colapsam identifier entre números). Snapshot vivo do board: NÃO
@@ -298,7 +314,10 @@ export async function getStats(
   // tem opp" (o guard grupo→400 no POST só chega na Task 8; hoje uma opp de grupo
   // pode existir por criação manual e inflaria a fila vs o board DM-only).
   const triageQueueQuery = pool.query(
-    `SELECT COUNT(*)::int AS triage_queue
+    `SELECT COUNT(*) FILTER (WHERE tm.is_lead IS NULL)::int AS triage_queue,
+            COUNT(*)::int AS open_contatos,
+            COUNT(*) FILTER (WHERE tm.is_lead = TRUE)::int AS open_leads,
+            COUNT(*) FILTER (WHERE tm.is_lead = TRUE AND o.is_qualified = TRUE)::int AS open_oportunidades
        FROM whatsapp_opportunities o
        LEFT JOIN LATERAL (
          SELECT tm.is_lead
@@ -310,7 +329,7 @@ export async function getStats(
       WHERE o.workspace_id = $1
         AND ($2::int IS NULL OR o.whatsapp_number_id = $2)
         AND o.status = 'em_andamento'
-        AND tm.is_lead IS NULL
+        AND tm.is_lead IS DISTINCT FROM FALSE
         AND NOT EXISTS (
           SELECT 1 FROM whatsapp_groups g
            WHERE g.whatsapp_number_id = o.whatsapp_number_id AND g.jid = o.identifier
@@ -547,7 +566,7 @@ export async function getStats(
 
   // Empty workspace → mainRes still returns exactly one row of zeros (COALESCE above),
   // but guard the no-row case defensively so every field stays a number.
-  const mainRow = mainRes.rows[0] ?? { total: 0, group_count: 0, dm_count: 0, lead_count: 0, not_lead_count: 0, indefinido_count: 0 };
+  const mainRow = mainRes.rows[0] ?? { total: 0, group_count: 0, dm_count: 0, lead_count: 0, oportunidade_count: 0, not_lead_count: 0, indefinido_count: 0 };
 
   const byStage: Record<string, number> = {};
   for (const r of stageRes.rows) {
@@ -583,6 +602,12 @@ export async function getStats(
       lead: Number(mainRow.lead_count) || 0,
       not_lead: Number(mainRow.not_lead_count) || 0,
       indefinido: Number(mainRow.indefinido_count) || 0,
+    },
+    oportunidades: Number(mainRow.oportunidade_count) || 0,
+    abertos: {
+      contatos: Number(triageRes.rows[0]?.open_contatos) || 0,
+      leads: Number(triageRes.rows[0]?.open_leads) || 0,
+      oportunidades: Number(triageRes.rows[0]?.open_oportunidades) || 0,
     },
     byStage,
     byTemperature,

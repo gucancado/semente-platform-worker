@@ -25,7 +25,7 @@ import type { Pool } from 'pg';
 // Autoridade única do escopo de workspace nos laterais de metadado (thread_meta /
 // groups são chaveados por identifier, que não é único entre workspaces).
 // Definido em stats.ts, de onde este módulo já herda a semântica de `leads`.
-import { WORKSPACE_NUMBERS } from './sql-scope.js';
+import { WORKSPACE_NUMBERS, QUALIFIED_THREADS } from './sql-scope.js';
 
 import { getWhatsappAiCostByBucket } from './ai-cost.js';
 
@@ -35,9 +35,9 @@ export type TimeseriesPoint = {
 };
 
 /**
- * Oportunidade = thread com lead_stage em (qualificado, cliente) — mesma
- * definição do funil do painel (byStage.qualificado + byStage.cliente em
- * stats.ts). Alterar aqui exige alterar lá (e vice-versa).
+ * `oportunidades` = leads qualificados do bucket (QUALIFIED_THREADS em
+ * sql-scope.ts), mesma definição de `Stats.oportunidades`: sempre ≤ `leads`.
+ * `ganhas` segue o evento de fechamento (closed_at), não a chegada da conversa.
  */
 
 const KIND_PREDICATE = `($6 = 'all'
@@ -59,18 +59,7 @@ const BUCKETS_CTE = `
            ) AS gs
   )`;
 
-const OPPORTUNITY_CTES = `
-  opportunity_created AS (
-    SELECT to_char(date_trunc($5::text, o.created_at AT TIME ZONE 'America/Sao_Paulo'), 'YYYY-MM-DD') AS bucket,
-           COUNT(*)::int AS oportunidades
-      FROM whatsapp_opportunities o
-     WHERE o.workspace_id = $1
-       AND ($2::int IS NULL OR o.whatsapp_number_id = $2)
-       -- EXCLUI perdas de cascata não-lead (loss_reason='nao_lead') dos relatórios (spec §5/§10).
-       AND (o.loss_reason IS DISTINCT FROM 'nao_lead')
-       AND o.created_at >= $3::timestamptz AND o.created_at <= $4::timestamptz
-     GROUP BY 1
-  ),
+const OPPORTUNITY_WON_CTE = `
   opportunity_won AS (
     SELECT to_char(date_trunc($5::text, o.closed_at AT TIME ZONE 'America/Sao_Paulo'), 'YYYY-MM-DD') AS bucket,
            COUNT(*)::int AS ganhas
@@ -118,7 +107,8 @@ export async function getTimeseries(
       agg AS (
         SELECT to_char(date_trunc($5::text, tk.first_at AT TIME ZONE 'America/Sao_Paulo'), 'YYYY-MM-DD') AS bucket,
                COUNT(*)::int AS total,
-               COUNT(*) FILTER (WHERE tm.is_lead = TRUE)::int AS leads
+               COUNT(*) FILTER (WHERE tm.is_lead = TRUE)::int AS leads,
+               COUNT(*) FILTER (WHERE tm.is_lead = TRUE AND tk.identifier IN ${QUALIFIED_THREADS})::int AS oportunidades
           FROM threads tk
           LEFT JOIN LATERAL (
             SELECT g2.jid FROM whatsapp_groups g2
@@ -137,12 +127,11 @@ export async function getTimeseries(
          GROUP BY 1
       ),
       ${BUCKETS_CTE},
-      ${OPPORTUNITY_CTES}
+      ${OPPORTUNITY_WON_CTE}
       SELECT b.bucket, COALESCE(a.total, 0)::int AS total, COALESCE(a.leads, 0)::int AS leads,
-             COALESCE(oc.oportunidades, 0)::int AS oportunidades,
+             COALESCE(a.oportunidades, 0)::int AS oportunidades,
              COALESCE(ow.ganhas, 0)::int AS ganhas
         FROM buckets b LEFT JOIN agg a ON a.bucket = b.bucket
-        LEFT JOIN opportunity_created oc ON oc.bucket = b.bucket
         LEFT JOIN opportunity_won ow ON ow.bucket = b.bucket
        ORDER BY b.bucket`
     : `
@@ -161,7 +150,8 @@ export async function getTimeseries(
       agg AS (
         SELECT to_char(a.bucket_ts, 'YYYY-MM-DD') AS bucket,
                COUNT(*)::int AS total,
-               COUNT(*) FILTER (WHERE tm.is_lead = TRUE)::int AS leads
+               COUNT(*) FILTER (WHERE tm.is_lead = TRUE)::int AS leads,
+               COUNT(*) FILTER (WHERE tm.is_lead = TRUE AND tk.identifier IN ${QUALIFIED_THREADS})::int AS oportunidades
           FROM active a
           JOIN thread_kind tk ON tk.identifier = a.identifier
           LEFT JOIN LATERAL (
@@ -181,12 +171,11 @@ export async function getTimeseries(
          GROUP BY 1
       ),
       ${BUCKETS_CTE},
-      ${OPPORTUNITY_CTES}
+      ${OPPORTUNITY_WON_CTE}
       SELECT b.bucket, COALESCE(a.total, 0)::int AS total, COALESCE(a.leads, 0)::int AS leads,
-             COALESCE(oc.oportunidades, 0)::int AS oportunidades,
+             COALESCE(a.oportunidades, 0)::int AS oportunidades,
              COALESCE(ow.ganhas, 0)::int AS ganhas
         FROM buckets b LEFT JOIN agg a ON a.bucket = b.bucket
-        LEFT JOIN opportunity_created oc ON oc.bucket = b.bucket
         LEFT JOIN opportunity_won ow ON ow.bucket = b.bucket
        ORDER BY b.bucket`;
 

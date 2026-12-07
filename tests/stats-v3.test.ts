@@ -49,7 +49,7 @@ function statsHandler(over: {
     ...(over.main ?? {}),
   };
   return (text: string): any[] => {
-    if (/AS triage_queue/.test(text)) return [{ triage_queue: over.triage ?? 4 }];
+    if (/AS triage_queue/.test(text)) return [{ triage_queue: over.triage ?? 4, open_contatos: 9, open_leads: 5, open_oportunidades: 2 }];
     if (/kind_match/.test(text)) return [main];
     if (/COALESCE\(o\.loss_reason, 'null'\) AS key/.test(text)) return over.loss ?? [];
     if (/SELECT o\.status AS key/.test(text)) return over.status ?? [];
@@ -100,6 +100,17 @@ test('getStats: byLeadStatus vira {lead, not_lead, indefinido} + byLossReason pr
   assert.match(stats.triage.note, /novas_conversas/);
 });
 
+test('getStats: oportunidades = leads qualificados, não a soma dos cartões do board', async () => {
+  const { pool, calls } = fakePool(statsHandler({
+    main: { lead_count: 2, oportunidade_count: 1 },
+    status: [{ key: 'em_andamento', cnt: 5 }, { key: 'ganho', cnt: 1 }],
+  }));
+  const stats = await getStats(pool, { workspaceId: 'ws' });
+  assert.equal(stats.oportunidades, 1);
+  const main = calls.find((c) => /oportunidade_count/.test(c.text))!.text;
+  assert.match(main, /tm_is_lead = TRUE\s+AND identifier IN \([\s\S]*?o\.is_qualified = TRUE OR o\.status = 'ganho'/);
+});
+
 test('getStats: workspace vazio → byLeadStatus zerado nos 3 + byLossReason {}', async () => {
   const { pool } = fakePool(statsHandler({
     main: { total: 0, group_count: 0, dm_count: 0, lead_count: 0, not_lead_count: 0, indefinido_count: 0 },
@@ -130,12 +141,14 @@ test('getStats: triage.queue é query própria (opps em_andamento + is_lead IS N
   const { calls, pool } = fakePool(statsHandler({ triage: 7 }));
   const stats = await getStats(pool, { workspaceId: 'ws', numberId: 9, ...WINDOW });
   assert.equal(stats.triage.queue, 7);
+  assert.deepEqual(stats.abertos, { contatos: 9, leads: 5, oportunidades: 2 });
 
   const triageCall = calls.find(c => /AS triage_queue/.test(c.text));
   assert.ok(triageCall, 'query de triage.queue deve rodar');
   assert.match(triageCall!.text, /FROM whatsapp_opportunities o/);
   assert.match(triageCall!.text, /o\.status = 'em_andamento'/);
-  assert.match(triageCall!.text, /tm\.is_lead IS NULL/);
+  assert.match(triageCall!.text, /FILTER \(WHERE tm\.is_lead IS NULL\)::int AS triage_queue/);
+  assert.match(triageCall!.text, /AND tm\.is_lead IS DISTINCT FROM FALSE/);
   // GUARD DM defensivo (§5 board é DM-only): exclui grupos pelos DOIS NOT EXISTS do
   // detector canônico (row em whatsapp_groups pelo jid + message do par com author).
   assert.match(triageCall!.text, /NOT EXISTS \(\s*SELECT 1 FROM whatsapp_groups g/);
@@ -260,7 +273,7 @@ test('getTimeseries: oportunidades/ganhas excluem nao_lead e leads conta só is_
   const { pool, calls } = fakePool(() => []);
   await getTimeseries(pool, { workspaceId: 'ws', since: '2026-07-01T03:00:00Z', until: '2026-07-31T02:59:59Z', bucket: 'day' });
   const sql = calls[0].text;
-  assert.match(sql, /opportunity_created AS \([\s\S]*loss_reason IS DISTINCT FROM 'nao_lead'/);
+  assert.match(sql, /is_qualified = TRUE OR o\.status = 'ganho'\)\s+AND \(o\.loss_reason IS DISTINCT FROM 'nao_lead'/);
   assert.match(sql, /opportunity_won AS \([\s\S]*loss_reason IS DISTINCT FROM 'nao_lead'/);
   // leads TRI-STATE: só is_lead=TRUE (NULL não conta mais)
   assert.match(sql, /FILTER \(WHERE tm\.is_lead = TRUE\)::int AS leads/);

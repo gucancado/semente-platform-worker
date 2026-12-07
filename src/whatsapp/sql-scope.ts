@@ -26,6 +26,27 @@
  */
 export const WORKSPACE_NUMBERS = `(SELECT id FROM whatsapp_numbers WHERE workspace_id = $1)`;
 
+/**
+ * Conversas com oportunidade QUALIFICADA (colunas Qualificados e Ganhos do board,
+ * inclusive as perdidas depois de qualificadas).
+ *
+ * Definição de "oportunidade" nas métricas: toda oportunidade é um lead, nem todo
+ * lead é oportunidade. A ENTIDADE whatsapp_opportunities não serve de contagem: o
+ * poller cria uma para toda conversa nova, ainda sem triagem. Por isso a métrica é
+ * sempre `is_lead = TRUE AND identifier IN ${QUALIFIED_THREADS}`, contada sobre as
+ * MESMAS conversas dos leads — o subconjunto vale por construção.
+ *
+ * Subquery não correlacionada de propósito (hashed subplan, roda uma vez).
+ * ⚠️ CONTRATO POSICIONAL: `$1 = workspaceId`, `$2 = numberId | null`.
+ */
+export const QUALIFIED_THREADS = `(
+  SELECT o.identifier FROM whatsapp_opportunities o
+   WHERE o.workspace_id = $1
+     AND ($2::int IS NULL OR o.whatsapp_number_id = $2)
+     AND (o.is_qualified = TRUE OR o.status = 'ganho')
+     AND (o.loss_reason IS DISTINCT FROM 'nao_lead')
+)`;
+
 // NOTA (follow-up): o predicado de `kind` (dm/group/all) também está repetido à
 // mão em stats.ts, timeseries.ts e first-response.ts, mas NÃO consolida como uma
 // constante única: o índice do param varia ($5 em first-response, $6 em
