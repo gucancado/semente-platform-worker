@@ -269,4 +269,6 @@ test('Pinterest: bloco próprio, entra no investimento total, nos checks e no sa
   assert.ok(!buildClientMessage(base(), null, ai, week).includes('Pinterest'));
   const semSaves = base({ pinterest: { current: pw({ saves: 0 }), previous: pw(), campaigns: [], graph: null, graphError: null } });
   assert.ok(!buildClientMessage(semSaves, null, ai, week).includes('Salvamentos'));
+  const semReceita = base({ pinterest: { current: pw({ revenue: 0 }), previous: pw({ revenue: 0 }), campaigns: [], graph: null, graphError: null } });
+  assert.ok(!buildClientMessage(semReceita, null, ai, week).includes('Receita'));
 });

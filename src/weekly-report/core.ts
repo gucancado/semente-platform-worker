@@ -209,7 +209,8 @@ function pinterestBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
   if (c.saves) lines.push(`Salvamentos: ${fmtInt(c.saves)}${varOrEmpty(c.saves, p.saves ?? null)}`);
   for (const cv of c.conversions) lines.push(convLine(cv, p, true, false));
   // revenue só vem preenchida quando o painel decidiu que a conta é e-commerce.
-  const rev = revenueLine(c, p);
+  // Zero nas duas semanas não vira "Receita R$ 0,00 | ROAS 0,0x".
+  const rev = (c.revenue ?? 0) > 0 || (p.revenue ?? 0) > 0 ? revenueLine(c, p) : null;
   if (rev) lines.push(rev);
   return lines.join('\n');
 }
