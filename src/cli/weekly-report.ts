@@ -9,11 +9,14 @@
  *   node dist/cli/weekly-report.js --all [--week=YYYY-MM-DD] [--dry-run]
  *   node dist/cli/weekly-report.js --send-invite --to=<5531...>
  *   node dist/cli/weekly-report.js --deliver --to=<5531...>
+ *   node dist/cli/weekly-report.js --resend --workspace=<id> --to=<5531...> [--week=YYYY-MM-DD]
  *
  * --send-invite = manda já o convite da semana pronta mais recente a esse número
  *   (cria a linha de entrega), sem esperar o poller e independente do modo.
  * --deliver = faz o mesmo que o toque no botão: manda a esse número os relatórios
  *   'ok' da semana pronta mais recente que ainda não foram entregues a ele.
+ * --resend = manda de novo a esse número SÓ o relatório desse workspace (texto
+ *   livre: exige a janela de 24h aberta com o número, ex. tocou no convite).
  *
  * --week = segunda-feira de início (default: última semana fechada).
  * --dry-run = gera e imprime sem gravar em weekly_reports (o custo da IA é real).
@@ -65,7 +68,24 @@ async function deliver(): Promise<void> {
   if (r !== 'sent') process.exitCode = 1;
 }
 
+async function resend(): Promise<void> {
+  const to = (flag('to') ?? '').replace(/\D+/g, '');
+  const ws = flag('workspace');
+  if (!/^\d{12,13}$/.test(to) || !ws) throw new Error('use --resend --workspace=<id> --to=<5531...>');
+  const sender = weeklyReportSenderId();
+  if (!sender || !config.WHATSAPP_CLOUD_ACCESS_TOKEN) throw new Error('número Cloud não configurado');
+  const weekStart = flag('week') ?? (await latestReadyWeek(pool));
+  if (!weekStart) throw new Error('nenhuma semana com relatório ok');
+  const deps = defaultDeliveryDeps(pool, sender, log);
+  const [row] = (await deps.listReports(weekStart, [ws])).filter((r) => r.status === 'ok' && r.message_text);
+  if (!row) throw new Error(`sem relatório ok de ${ws} na semana ${weekStart}`);
+  const r = await deps.sendText(to, row.message_text!);
+  console.log(`reenvio ${row.client_name ?? ws} (${weekStart}) para ${to}: ${r.ok ? 'enviado' : `FALHOU ${JSON.stringify(r)}`}`);
+  if (!r.ok) process.exitCode = 1;
+}
+
 async function main(): Promise<void> {
+  if (flag('resend') !== undefined) return resend();
   if (flag('send-invite') !== undefined) return sendInvite();
   if (flag('deliver') !== undefined) return deliver();
   const dryRun = flag('dry-run') !== undefined;
