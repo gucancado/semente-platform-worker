@@ -6,6 +6,7 @@ export type ReportConfig = {
   contactName?: string;
   meta?: { conversions: ConvCfg[]; ecommerce?: boolean; showAddToCart?: boolean };
   google?: { conversions: ConvCfg[]; ecommerce?: boolean };
+  pinterest?: { conversions: ConvCfg[]; ecommerce?: boolean }; // ausente = padrão do catálogo, decidido no painel
   sumSiteContactAndConversations?: boolean; // só NeuroImpulse
 };
 export type ConvValue = { label: string; actionType: string; value: number; spendBasis: number };
@@ -20,6 +21,7 @@ export type PlatformWeek = {
   addToCart: number | null;
   purchases: number | null;
   revenue: number | null;
+  saves?: number | null; // Pinterest: salvamentos de Pin
 };
 export type CampaignWeek = {
   name: string;
@@ -45,7 +47,8 @@ export type WeeklyReportNumbers = {
   recipients: { userId: string; name: string; phone: string }[];
   meta: PlatformReport | null;
   google: PlatformReport | null;
-  balances: { platform: 'meta_ads' | 'google_ads'; display: string; runwayDays: number | null }[];
+  pinterest?: PlatformReport | null; // opcional: painel antigo não manda
+  balances: { platform: 'meta_ads' | 'google_ads' | 'pinterest_ads'; display: string; runwayDays: number | null }[];
 };
 
 export type WhatsappWeek = {

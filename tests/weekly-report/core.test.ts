@@ -243,3 +243,30 @@ test('campanha de WhatsApp (objetivo engajamento) sem a conversão configurada m
   n.meta!.campaigns = [{ ...camp('Wpp NOVA', 55, 0, 11), objective: 'OUTCOME_ENGAGEMENT', reach: 1593 }];
   assert.deepEqual(metaCampaignLines(n, n.meta!), ['- Wpp NOVA: 11 conversas iniciadas no WhatsApp a R$ 5,00 cada']);
 });
+
+test('Pinterest: bloco próprio, entra no investimento total, nos checks e no saldo', () => {
+  const n = base({
+    pinterest: {
+      current: pw({ spend: 210.76, impressions: 81025, clicks: 202, linkClicks: 202, conversions: [conv('Compras', 2, 210.76)], revenue: 400, saves: 15 }),
+      previous: pw({ spend: 180, impressions: 70000, clicks: 150, linkClicks: 150, conversions: [conv('Compras', 1, 180)], revenue: 150, saves: 10 }),
+      campaigns: [], graph: null, graphError: null,
+    },
+    balances: [{ platform: 'pinterest_ads', display: 'R$ 50', runwayDays: 2.4 }],
+  });
+  const m = buildClientMessage(n, null, ai, week);
+  const bloco = m.slice(m.indexOf('*Pinterest Ads*'), m.indexOf('*Resumo geral*'));
+  assert.match(bloco, /Investimento: R\$ 210,76 \(\+17,1%\)/);
+  assert.match(bloco, /Impressões: 81\.025/);
+  assert.match(bloco, /Salvamentos: 15/);
+  assert.match(bloco, /Compras: 2/);
+  assert.match(bloco, /Receita R\$ 400,00/);
+  assert.match(m, /Investimento total: R\$ 1\.210,76/);
+  const checks = computeChecks(n, null);
+  assert.ok(checks.includes('Pinterest: saldo dura 2 dias, pedir recarga'));
+  const zero = base({ pinterest: { current: pw({ spend: 100, conversions: [conv('Compras', 0, 100)] }), previous: pw(), campaigns: [], graph: null, graphError: null } });
+  assert.ok(computeChecks(zero, null).some((c) => c.startsWith('Pinterest: Compras zerada')));
+  // Painel antigo (sem o campo) e salvamento zero: sem bloco/linha
+  assert.ok(!buildClientMessage(base(), null, ai, week).includes('Pinterest'));
+  const semSaves = base({ pinterest: { current: pw({ saves: 0 }), previous: pw(), campaigns: [], graph: null, graphError: null } });
+  assert.ok(!buildClientMessage(semSaves, null, ai, week).includes('Salvamentos'));
+});

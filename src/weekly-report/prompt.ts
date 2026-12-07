@@ -79,7 +79,8 @@ export function buildWeeklyReportPrompt(
   const parts: string[] = [`Cliente: ${n.clientName}`];
   if (n.meta) parts.push(platformText('Meta Ads', n.meta));
   if (n.google) parts.push(platformText('Google Ads', n.google));
-  if (!n.meta && !n.google) parts.push('(sem anúncios no período)');
+  if (n.pinterest) parts.push(platformText('Pinterest Ads', n.pinterest));
+  if (!n.meta && !n.google && !n.pinterest) parts.push('(sem anúncios no período)');
 
   if (wa) {
     parts.push(

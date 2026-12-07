@@ -113,6 +113,7 @@ export async function generateWeeklyReport(
   const sources = {
     meta: n.meta !== null,
     google: n.google !== null,
+    pinterest: (n.pinterest ?? null) !== null,
     whatsapp: wa !== null,
     meetings: meetings.length,
     weekContext: weekContext !== null,

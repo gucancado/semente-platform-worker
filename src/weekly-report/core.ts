@@ -66,7 +66,7 @@ export function singularLabel(label: string): string {
   return words.join(' ');
 }
 
-const platLabel = (p: 'meta' | 'google') => (p === 'meta' ? 'Meta' : 'Google');
+const platLabel = (p: 'meta' | 'google' | 'pinterest') => (p === 'meta' ? 'Meta' : p === 'google' ? 'Google' : 'Pinterest');
 
 function findPrev(prev: PlatformWeek, c: ConvValue): ConvValue | undefined {
   return prev.conversions.find((p) => p.actionType === c.actionType && p.label === c.label)
@@ -197,6 +197,23 @@ function googleBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
   return lines.join('\n');
 }
 
+function pinterestBlock(n: WeeklyReportNumbers, r: PlatformReport): string {
+  const c = r.current;
+  const p = r.previous;
+  const lines = [
+    '*Pinterest Ads*',
+    `Investimento: ${fmtBRL(c.spend)} (${fmtPct(c.spend, p.spend)})`,
+    `Impressões: ${fmtInt(c.impressions)} (${fmtPct(c.impressions, p.impressions)})`,
+    `Cliques: ${fmtInt(c.clicks)} (${fmtPct(c.clicks, p.clicks)})`,
+  ];
+  if (c.saves) lines.push(`Salvamentos: ${fmtInt(c.saves)}${varOrEmpty(c.saves, p.saves ?? null)}`);
+  for (const cv of c.conversions) lines.push(convLine(cv, p, true, false));
+  // revenue só vem preenchida quando o painel decidiu que a conta é e-commerce.
+  const rev = revenueLine(c, p);
+  if (rev) lines.push(rev);
+  return lines.join('\n');
+}
+
 function whatsappBlock(wa: WhatsappWeek): string {
   const lines = [
     '*WhatsApp*',
@@ -207,8 +224,8 @@ function whatsappBlock(wa: WhatsappWeek): string {
 }
 
 function summaryBlock(n: WeeklyReportNumbers, ai: AiText): string {
-  const cur = (n.meta?.current.spend ?? 0) + (n.google?.current.spend ?? 0);
-  const prev = (n.meta?.previous.spend ?? 0) + (n.google?.previous.spend ?? 0);
+  const cur = (n.meta?.current.spend ?? 0) + (n.google?.current.spend ?? 0) + (n.pinterest?.current.spend ?? 0);
+  const prev = (n.meta?.previous.spend ?? 0) + (n.google?.previous.spend ?? 0) + (n.pinterest?.previous.spend ?? 0);
   const lines = ['*Resumo geral*', `Investimento total: ${fmtBRL(cur)} (${fmtPct(cur, prev)})`];
 
   // Soma só linhas de rótulo IDÊNTICO entre plataformas; rótulos diferentes (mesmo que
@@ -224,6 +241,7 @@ function summaryBlock(n: WeeklyReportNumbers, ai: AiText): string {
   };
   add(n.meta, false);
   add(n.google, true);
+  add(n.pinterest ?? null, true);
 
   // Conversas iniciadas da Meta são uma linha própria. Só some se a própria Meta já
   // tiver uma conversão com esse rótulo exato (seria o mesmo número contado 2x).
@@ -253,6 +271,7 @@ export function buildClientMessage(n: WeeklyReportNumbers, wa: WhatsappWeek | nu
   const blocks = [client ? `*${client}*\n${greeting}` : greeting];
   if (n.meta) blocks.push(metaBlock(n, n.meta));
   if (n.google) blocks.push(googleBlock(n, n.google));
+  if (n.pinterest) blocks.push(pinterestBlock(n, n.pinterest));
   if (wa) blocks.push(whatsappBlock(wa));
   blocks.push(summaryBlock(n, ai));
   return blocks.map((b) => b.split('\n').map((l) => l.trimEnd()).join('\n')).join('\n\n');
@@ -265,7 +284,7 @@ export function computeChecks(n: WeeklyReportNumbers, wa: WhatsappWeek | null): 
 
   for (const b of n.balances) {
     if (b.runwayDays !== null && b.runwayDays < 5) {
-      const p = b.platform === 'meta_ads' ? 'Meta' : 'Google';
+      const p = b.platform === 'meta_ads' ? 'Meta' : b.platform === 'google_ads' ? 'Google' : 'Pinterest';
       const d = Math.floor(b.runwayDays);
       out.push(d <= 0
         ? `${p}: saldo acabando, pedir recarga`
@@ -273,8 +292,8 @@ export function computeChecks(n: WeeklyReportNumbers, wa: WhatsappWeek | null): 
     }
   }
 
-  for (const key of ['meta', 'google'] as const) {
-    const r = n[key];
+  for (const key of ['meta', 'google', 'pinterest'] as const) {
+    const r = n[key] ?? null;
     if (!r) continue;
     const p = platLabel(key);
 
