@@ -137,6 +137,18 @@ function renderLockedDimensions(ctx: JudgmentContext): string {
 }
 
 /**
+ * Chegou mensagem DEPOIS do fechamento? Só então existe "retomada" a decidir. Quando a
+ * leitura atrasa, a auto-perda fecha antes de a IA ler, e a mensagem "nova" para o
+ * watermark é anterior ao fechamento. Sem esta checagem, drenar o backlog de 2026-12-07
+ * reabriu 181 e criou 113 oportunidades em conversas mortas há semanas.
+ */
+function hasMessageAfterClose(ctx: JudgmentContext): boolean {
+  const closedAt = ctx.lastClosedOpp?.closedAt;
+  if (!closedAt || !ctx.lastMessageAt) return true;
+  return new Date(ctx.lastMessageAt).getTime() > new Date(closedAt).getTime();
+}
+
+/**
  * Perguntas CONDICIONAIS: só entram as aplicáveis e destravadas (spec §7). Sem
  * pergunta aplicável, a IA ainda deve devolver o JSON com tudo null.
  */
@@ -186,7 +198,7 @@ function renderQuestions(ctx: JudgmentContext): string {
         '- Aplique "tags" (ids do catálogo) que descrevam demanda, região, objeção ou tema da conversa. Só acrescente; use [] se nenhuma se aplica.',
       );
     }
-  } else if (ctx.lastClosedOpp) {
+  } else if (ctx.lastClosedOpp && hasMessageAfterClose(ctx)) {
     const isGanho = ctx.lastClosedOpp.status === 'ganho';
     const canReopen = !isGanho && !ctx.sticky.status; // §6: ganho NUNCA reabre
     // "nada" é o DEFAULT e precisa dizer isso: com o rótulo antigo ("conclusão,
@@ -419,6 +431,9 @@ export function parseJudgmentDecision(
       closedAction = null;
     } else if (!ctx.lastClosedOpp) {
       warn('closed_action descartado: não há oportunidade fechada de referência');
+      closedAction = null;
+    } else if (!hasMessageAfterClose(ctx)) {
+      if (closedAction !== 'nada') warn('closed_action descartado: nenhuma mensagem depois do fechamento');
       closedAction = null;
     } else if (closedAction === 'reabrir' && ctx.lastClosedOpp.status === 'ganho') {
       warn('closed_action=reabrir descartado: oportunidade anterior foi ganha (§6: ganho não reabre)');

@@ -73,6 +73,8 @@ do projeto BCD.
 - **Perda decidida pela IA exige `loss_reason` válido** (validador e aplicador); sem ele a
   oportunidade fica aberta. A regra "falta de informação é null, nunca false" vive no
   prompt BASE (`ai-judgment-prompt.ts`), não no guidance de cada workspace.
+- **Reabrir/criar nova só com mensagem depois do fechamento** (`hasMessageAfterClose`):
+  leitura atrasada não é retomada do cliente.
 - **Cap do nível 1 = 1000/run** (`CRM_AI_MAX_CONVERSATIONS_PER_RUN`). É trava de custo; se o
   log `cap ... atingido` aparecer, aumente: o corte deixa as conversas frias sem leitura.
 - **Auto-perda** (`auto-loss.ts`): não-triada só fica protegida enquanto a IA ainda vai

@@ -430,3 +430,15 @@ test('validador: desqualificar SEM motivo válido é descartado — a oportunida
 test('validador: desqualificar COM motivo do catálogo passa', () => {
   assert.deepEqual(judge({ qualify: false, status: null, loss_reason: 'preco' }).openOpp, { qualify: false, status: null, lossReason: 'preco' });
 });
+
+test('fechada DEPOIS da última mensagem: nada novo chegou → não pergunta nem aceita closed_action', () => {
+  // Leitura atrasada: a auto-perda fechou antes de a IA ler. lastMessageAt = 2026-07-30T10:00.
+  const c = ctx({ lastClosedOpp: { ...openOpp, id: 100, status: 'perdido', closedAt: '2026-07-30T11:00:00.000Z' } });
+  assert.doesNotMatch(buildJudgmentPrompt(c, NOW).user, /"closed_action"/);
+  for (const action of ['reabrir', 'criar_nova']) {
+    const r = parseJudgmentDecision(
+      JSON.stringify({ triage: 'lead', not_lead_reason: null, open_opp: null, closed_action: action, tags: [], rationale: '' }), c);
+    assert.ok(r.ok && r.decision.closedAction === null, action);
+    assert.ok(r.ok && r.decision.triage === 'lead', 'a triagem segue valendo');
+  }
+});
