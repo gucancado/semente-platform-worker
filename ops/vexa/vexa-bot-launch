@@ -20,16 +20,28 @@
 # O gate e a SENTINELA .beeads-logged-in, escrita SO quando validateLoggedIn
 # confirmou a sessao. NAO usar Default/Cookies como gate: o Chromium cria esse
 # arquivo vazio so de abrir o browser, entao ele existe mesmo sem login nenhum.
+#
+# Duas contas (07/12/2026): A = configuracoes@, B = saldo@ (reserva). Ordem A -> B ->
+# convidado, pela sentinela de cada perfil. O perfil B mora DENTRO do volume ja montado
+# (outro volume exigiria recriar o container, que perde os patches aplicados por docker
+# cp). O nome da pasta tem de conter "Cache": e o que o capture-bridge.js e o
+# validate-session.mjs pulam ao copiar o perfil A, senao todo bot levaria a B junto.
 set -u
 
 export DISPLAY="${DISPLAY:-:99}"
-export VEXA_LOCAL_PROFILE_DIR="${VEXA_LOCAL_PROFILE_DIR:-/opt/vexa-profile}"
+BASE_DIR="${VEXA_LOCAL_PROFILE_DIR:-/opt/vexa-profile}"
+export VEXA_LOCAL_PROFILE_DIR="$BASE_DIR"
+export BEEADS_ACCOUNT=A
+if [ ! -f "${BASE_DIR}/.beeads-logged-in" ] && [ -f "${BASE_DIR}/contaB-Cache/profile/.beeads-logged-in" ]; then
+  export VEXA_LOCAL_PROFILE_DIR="${BASE_DIR}/contaB-Cache/profile"
+  export BEEADS_ACCOUNT=B
+fi
 
 if [ -f "${VEXA_LOCAL_PROFILE_DIR}/.beeads-logged-in" ] && [ -n "${VEXA_BOT_CONFIG:-}" ]; then
   if PATCHED="$(node -e 'const c=JSON.parse(process.env.VEXA_BOT_CONFIG);c.authenticated=true;if(typeof c.meetingUrl==="string"&&c.meetingUrl&&!/[?&]hl=/.test(c.meetingUrl)){c.meetingUrl+=(c.meetingUrl.includes("?")?"&":"?")+"hl=en"}process.stdout.write(JSON.stringify(c))' 2>/dev/null)"; then
     export VEXA_BOT_CONFIG="$PATCHED"
     export BOT_CONFIG="$PATCHED"
-    echo "[beeads] bot autenticado (perfil ${VEXA_LOCAL_PROFILE_DIR}, UI em en)"
+    echo "[beeads] bot autenticado (conta ${BEEADS_ACCOUNT}, perfil ${VEXA_LOCAL_PROFILE_DIR}, UI em en)"
   else
     echo "[beeads] AVISO: falha ao ajustar invocation; seguindo como guest" >&2
   fi
@@ -52,7 +64,7 @@ cd /app/core/meetings/services/bot
 # 3. Quem-falou-quando para o worker (ops/vexa/speaker-activity.mjs no repo
 #    semente-platform-worker; mig 071). Liga só se o preload E o token existirem
 #    no perfil montado (rw, sobrevive a redeploy). Sem eles: comportamento original.
-BEEADS_DIR="${VEXA_LOCAL_PROFILE_DIR}/.beeads"
+BEEADS_DIR="${BASE_DIR}/.beeads"
 if [ -f "${BEEADS_DIR}/speaker-activity.mjs" ] && [ -s "${BEEADS_DIR}/speaker-token" ]; then
   export BEEADS_SPEAKER_URL="${BEEADS_SPEAKER_URL:-https://agentes-worker.beeads.com.br/meetings-collect/speaker-activity}"
   BEEADS_SPEAKER_TOKEN="$(tr -d '\r\n' < "${BEEADS_DIR}/speaker-token")"

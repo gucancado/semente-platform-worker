@@ -13,7 +13,7 @@
 //
 // O que faz, nesta ordem e de forma SÍNCRONA (o bot sai ~1 s depois, e o worker
 // precisa saber da queda antes de ler o status `failed` desta tentativa):
-//   1. tira a sentinela -> o próximo bot já entra como convidado;
+//   1. tira a sentinela DESTA conta -> o próximo bot vai pela outra, ou como convidado;
 //   2. avisa o worker -> estado no painel, pedido do link de login e reenvio do bot.
 //
 // REGRA: nada aqui pode derrubar o bot. Tudo em try/catch, com tempo limite.
@@ -22,6 +22,8 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const URL_ = process.env.BEEADS_SESSION_URL;
+// Conta em uso (A, ou a reserva B), escolhida pelo vexa-bot-launch junto com o perfil.
+const ACCOUNT = process.env.BEEADS_ACCOUNT === 'B' ? 'B' : 'A';
 const TOKEN = process.env.BEEADS_SPEAKER_TOKEN;
 const DIR = process.env.VEXA_LOCAL_PROFILE_DIR || '/opt/vexa-profile';
 const SENTINELA = join(DIR, '.beeads-logged-in');
@@ -53,12 +55,12 @@ if (cfg.authenticated === true) {
         timeout: 7000, stdio: 'ignore',
         env: {
           PATH: process.env.PATH, U: URL_, T: TOKEN,
-          B: JSON.stringify({ meeting_id: Number(cfg.meeting_id ?? cfg.meetingId) || null, disarmed }),
+          B: JSON.stringify({ meeting_id: Number(cfg.meeting_id ?? cfg.meetingId) || null, disarmed, account: ACCOUNT }),
         },
       });
       sent = r.status === 0 ? 'ok' : 'falhou';
     }
-    console.log(`[beeads] sessao Google caiu: desarmada=${disarmed} aviso=${sent}`);
+    console.log(`[beeads] sessao Google caiu: conta=${ACCOUNT} desarmada=${disarmed} aviso=${sent}`);
   };
 
   const inspect = (chunk) => {

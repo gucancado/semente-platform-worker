@@ -29,23 +29,24 @@ export type MeetingsCollectDeps = {
   sttDownMaxMin?: number;
   /** Encaminha a coleta para a transcrição pela gravação. Ausente = não encaminha. */
   enqueueRecovery?: (row: CollectedMeetingRow, reason: RecoveryReason) => Promise<void>;
-  /** Sessão Google do bot (mig 075). Ausente = sem reenvio automático na queda. */
-  botSession?: () => Promise<{ status: string; since: string | null }>;
+  /** Sessões Google do bot, contas A e B (migs 075/081). Ausente = sem reenvio na queda. */
+  botSessions?: () => Promise<Array<{ status: string; since: string | null }>>;
 };
 
 /**
  * Esta tentativa morreu porque a sessão Google caiu? O bot avisa a queda ANTES de
  * o status virar `failed` (session-guard.mjs), então basta a queda ser posterior ao
- * envio dele. O reenvio ganha `started_at` novo, posterior à queda: não há laço.
+ * envio dele. O reenvio ganha `started_at` novo, posterior à queda: não há laço (no
+ * pior caso cai a A, depois a B, e o terceiro bot vai como convidado).
  */
 async function sessionFellDuring(deps: MeetingsCollectDeps, row: CollectedMeetingRow): Promise<boolean> {
   // `stopping` = alguém mandou parar; janela vencida = não há mais reunião a gravar.
-  if (!deps.botSession || row.status !== 'collecting' || !row.started_at) return false;
+  if (!deps.botSessions || row.status !== 'collecting' || !row.started_at) return false;
   if (row.queue_expires_at && new Date(row.queue_expires_at) < deps.now()) return false;
   try {
-    const s = await deps.botSession();
-    return s.status === 'disconnected' && s.since != null
-      && new Date(s.since).getTime() >= new Date(row.started_at).getTime();
+    const sentAt = new Date(row.started_at).getTime();
+    return (await deps.botSessions()).some((s) => s.status === 'disconnected' && s.since != null
+      && new Date(s.since).getTime() >= sentAt);
   } catch (err) {
     deps.log?.warn?.({ id: row.id, err: (err as Error).message }, 'meetings-collect: estado da sessão do bot ilegível');
     return false;
@@ -209,11 +210,11 @@ export async function processCollectedMeeting(deps: MeetingsCollectDeps, row: Co
   if (meeting.status === 'failed') {
     await deps.vexa.stopBot(row.meet_code).catch(() => {});
     if (!hasSegments && await sessionFellDuring(deps, row)) {
-      // A sentinela já saiu: o próximo bot entra como convidado. Volta à fila e
+      // A sentinela dessa conta já saiu: o próximo bot vai pela outra, ou como convidado. Volta à fila e
       // promove já — esperar a retentativa da agenda (10 min) perdia o começo, e
       // coleta pedida à mão nem tem retentativa.
       await updateCollectedMeeting(deps.pool, row.id, { status: 'queued', startedAt: null, vexaMeetingId: null });
-      deps.log?.warn?.({ id: row.id, meet_code: row.meet_code }, 'meetings-collect: sessão do bot caiu; reenviando como convidado');
+      deps.log?.warn?.({ id: row.id, meet_code: row.meet_code }, 'meetings-collect: sessão do bot caiu; reenviando');
       await promoteQueuedMeetings(deps);
       return;
     }

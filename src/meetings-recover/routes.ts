@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { insertSpeakerActivity } from './db.js';
 import { parseSpeakerActivityBody } from './speaker-activity.js';
-import { markBotSessionDead } from '../meetings-collect/bot-session.js';
+import { markBotSessionDead, parseBotSlot } from '../meetings-collect/bot-session.js';
 
 function tokenOk(got: unknown, want: string): boolean {
   if (typeof got !== 'string') return false;
@@ -49,8 +49,10 @@ export function registerBotSessionDeadRoute(app: FastifyInstance, deps: { pool: 
     if (!tokenOk(req.headers['x-speaker-token'], deps.token)) return reply.code(401).send({ error: 'unauthorized' });
     const id = req.body?.meeting_id;
     const meetingId = Number.isSafeInteger(id) && id > 0 ? (id as number) : null;
-    const r = await markBotSessionDead(deps.pool, { disarmed: req.body?.disarmed === true, meetingId });
-    req.log?.warn?.({ vexa_meeting_id: meetingId, ...r }, 'bot de reuniões: sessão Google caiu');
+    const slot = parseBotSlot(req.body?.account);
+    if (!slot) return reply.code(400).send({ error: 'invalid_account' });
+    const r = await markBotSessionDead(deps.pool, { slot, disarmed: req.body?.disarmed === true, meetingId });
+    req.log?.warn?.({ vexa_meeting_id: meetingId, slot, ...r }, 'bot de reuniões: sessão Google caiu');
     return reply.send({ ok: true, ...r });
   });
 }

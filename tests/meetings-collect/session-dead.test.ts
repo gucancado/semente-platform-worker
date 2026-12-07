@@ -22,7 +22,7 @@ const row = (over: Record<string, unknown> = {}) => ({
 }) as any;
 
 /** Pool falso que guarda o status da única row, para a fila enxergar o reenvio. */
-function harness(session: (() => Promise<{ status: string; since: string | null }>) | undefined, r: any) {
+function harness(session: (() => Promise<Array<{ status: string; since: string | null }>>) | undefined, r: any) {
   const sent: string[] = []; const updates: Array<{ sql: string; params: unknown[] }> = [];
   let status: string = r.status;
   const pool = {
@@ -46,11 +46,11 @@ function harness(session: (() => Promise<{ status: string; since: string | null 
     },
     putAndVerify: async () => {}, insertEpisode: (async () => ({ id: 1 })) as any,
     inactivityStopMin: 10, admissionTimeoutMin: 20, botName: 'b', maxConcurrent: 2, queueMaxWaitMin: 120,
-    now: () => NOW, ...(session ? { botSession: session } : {}),
+    now: () => NOW, ...(session ? { botSessions: session } : {}),
   };
   return { deps, sent, updates, status: () => status };
 }
-const fellAt = (iso: string) => async () => ({ status: 'disconnected', since: iso });
+const fellAt = (iso: string) => async () => [{ status: 'disconnected', since: iso }];
 
 test('sessão caiu durante a tentativa: reenvia o bot na mesma coleta, sem marcar falha', async () => {
   const h = harness(fellAt('2026-12-02T18:58:54Z'), row());
@@ -60,13 +60,21 @@ test('sessão caiu durante a tentativa: reenvia o bot na mesma coleta, sem marca
   assert.equal(h.updates.some((u) => u.params.includes('vexa_failed')), false);
 });
 
+test('reserva: A já caída antes e a B cai nesta tentativa também reenvia', async () => {
+  const h = harness(async () => [
+    { status: 'disconnected', since: '2026-12-02T18:00:00Z' }, { status: 'disconnected', since: '2026-12-02T18:58:54Z' },
+  ], row());
+  await processCollectedMeeting(h.deps, row());
+  assert.deepEqual(h.sent, ['fkq-hpse-vwi']);
+});
+
 for (const [nome, session, r] of [
   ['queda ANTERIOR ao envio (já era convidado): não entra em laço', fellAt('2026-12-02T18:00:00Z'), row()],
-  ['sessão conectada (sala sem botão de entrar)', async () => ({ status: 'connected', since: '2026-12-02T18:58:54Z' }), row()],
+  ['sessão conectada (sala sem botão de entrar)', async () => [{ status: 'connected', since: '2026-12-02T18:58:54Z' }], row()],
   ['parada pedida por alguém', fellAt('2026-12-02T18:58:54Z'), row({ status: 'stopping' })],
   ['janela da reunião vencida', fellAt('2026-12-02T18:58:54Z'), row({ queue_expires_at: new Date('2026-12-02T18:59:00Z') })],
   ['estado ilegível', async () => { throw new Error('db'); }, row()],
-  ['sem botSession', undefined, row()],
+  ['sem botSessions', undefined, row()],
 ] as const) {
   test(`vexa_failed como antes: ${nome}`, async () => {
     const h = harness(session as any, r);
@@ -87,7 +95,10 @@ test('rota: exige token e só aceita disarmed booleano', async () => {
   const ok = await post({ 'x-speaker-token': 't0k' }, { meeting_id: 1092, disarmed: true });
   assert.deepEqual(ok.json(), { ok: true, fell: true });
   await post({ 'x-speaker-token': 't0k' }, { meeting_id: 'x', disarmed: 'true' });
-  assert.deepEqual(calls.map((c) => c[0]), [true, false]);
+  assert.equal((await post({ 'x-speaker-token': 't0k' }, { disarmed: true, account: 'B' })).statusCode, 200);
+  assert.equal((await post({ 'x-speaker-token': 't0k' }, { disarmed: true, account: 'C' })).statusCode, 400);
+  // [disarmed, id da linha]: sem `account` é a A (bot com o guard antigo).
+  assert.deepEqual(calls.map((c) => [c[0], c[3]]), [[true, 1], [false, 1], [true, 2]]);
   await app.close();
 });
 
@@ -95,7 +106,7 @@ test('rota: exige token e só aceita disarmed booleano', async () => {
 const L401 = '[page-console:error] Failed to load resource: the server responded with a status of 401 ()';
 const NOJOIN = '{"level":"info","msg":"Screenshot: No join button found after 30s"}';
 
-async function runBot(o: { lines: string[]; authenticated?: boolean; relogin?: boolean; url?: string }) {
+async function runBot(o: { lines: string[]; authenticated?: boolean; relogin?: boolean; url?: string; account?: string }) {
   const dir = mkdtempSync(join(tmpdir(), 'guard-'));
   const sentinel = join(dir, '.beeads-logged-in');
   writeFileSync(sentinel, 'login-1');
@@ -110,7 +121,7 @@ async function runBot(o: { lines: string[]; authenticated?: boolean; relogin?: b
   const guard = pathToFileURL(resolve('ops/vexa/session-guard.mjs')).href;
   const p = spawn(process.execPath, ['--import', guard, '-e', body], {
     env: {
-      ...process.env, NODE_OPTIONS: '', VEXA_LOCAL_PROFILE_DIR: dir, BEEADS_SPEAKER_TOKEN: 't0k',
+      ...process.env, NODE_OPTIONS: '', VEXA_LOCAL_PROFILE_DIR: dir, BEEADS_SPEAKER_TOKEN: 't0k', BEEADS_ACCOUNT: o.account ?? '',
       BEEADS_SESSION_URL: o.url ?? `http://127.0.0.1:${(srv.address() as any).port}/`,
       VEXA_BOT_CONFIG: JSON.stringify({ authenticated: o.authenticated ?? true, meeting_id: 1092 }),
     },
@@ -128,7 +139,13 @@ test('guard: 401 + sem botão desarma e avisa uma vez, sem derrubar o bot', asyn
   assert.equal(r.code, 0);
   assert.match(r.out, /FIM/);
   assert.equal(r.armed, false);
-  assert.deepEqual(r.got, [{ token: 't0k', body: { meeting_id: 1092, disarmed: true } }]);
+  assert.deepEqual(r.got, [{ token: 't0k', body: { meeting_id: 1092, disarmed: true, account: 'A' } }]);
+});
+
+test('guard: na conta reserva avisa a queda da B', async () => {
+  const r = await runBot({ lines: [L401, NOJOIN], account: 'B' });
+  assert.equal(r.armed, false);
+  assert.equal(r.got[0].body.account, 'B');
 });
 
 test('guard: worker fora do ar ainda desarma', async () => {

@@ -5,7 +5,7 @@ import { insertEpisodeWithTurns } from '../episodes/db.js';
 import { VexaClient } from '../integrations/vexa/client.js';
 import { getOpenAIHealth } from '../openai-health/service.js';
 import { enqueueRecovery } from '../meetings-recover/db.js';
-import { getBotSession } from './bot-session.js';
+import { listBotSessions } from './bot-session.js';
 import type { MeetingsCollectDeps } from './service.js';
 
 /** Fábrica de deps reais a partir de env — usada pelo poller e pelas rotas (stop inline). */
@@ -26,7 +26,7 @@ export function buildMeetingsCollectDeps(): MeetingsCollectDeps {
     // Sem sonda a tabela fica em 'unknown' e nada muda (comportamento antigo).
     sttHealth: () => getOpenAIHealth(pool),
     sttDownMaxMin: config.MEETINGS_STT_DOWN_MAX_MIN,
-    botSession: () => getBotSession(pool),
+    botSessions: () => listBotSessions(pool),
     ...(recovery ? { enqueueRecovery: (row, reason) => enqueueRecovery(pool, row.id, reason) } : {}),
   };
 }

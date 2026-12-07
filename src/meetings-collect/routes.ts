@@ -4,7 +4,7 @@ import { requirePanelToken } from '../whatsapp/provision-routes.js';
 import type { MeetingsCollectDeps } from './service.js';
 import { importCollectedMeeting, promoteQueuedMeetings } from './service.js';
 import { planCollectReuse } from './reuse.js';
-import { getBotSession, requestBotLogin } from './bot-session.js';
+import { getBotSessions, parseBotSlot, requestBotLogin } from './bot-session.js';
 import {
   createOrReuseCollectedMeeting, getCollectedMeeting,
   updateCollectedMeeting, isEpisodeFrozen, reattributeEpisode,
@@ -25,10 +25,10 @@ export function registerMeetingsCollectRoutes(
 ): void {
   const auth = requirePanelToken(deps.panelToken);
 
-  // Sessão Google do bot (Painel tático). Sem dado de cliente → só o token do painel.
+  // Sessões Google do bot, contas A e B (Painel tático). Sem dado de cliente → só o token do painel.
   app.get('/meetings-bot/session', { preHandler: auth }, async (_req: any, reply) => {
     try {
-      return reply.send(await getBotSession(deps.pool));
+      return reply.send(await getBotSessions(deps.pool));
     } catch {
       return reply.code(503).send({ error: 'unavailable' });
     }
@@ -36,8 +36,10 @@ export function registerMeetingsCollectRoutes(
 
   // Re-login do bot pedido pelo Painel tático (mig 079). O host atende pelo cron.
   app.post('/meetings-bot/login', { preHandler: auth }, async (req: any, reply) => {
+    const slot = parseBotSlot(req.body?.slot);
+    if (!slot) return reply.code(400).send({ error: 'invalid_slot' });
     try {
-      return reply.code(202).send(await requestBotLogin(deps.pool, req.actingUser ?? 'unknown'));
+      return reply.code(202).send(await requestBotLogin(deps.pool, slot, req.actingUser ?? 'unknown'));
     } catch {
       return reply.code(503).send({ error: 'unavailable' });
     }
