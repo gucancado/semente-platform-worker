@@ -37,7 +37,7 @@ if [ ! -f "$SENTINELA" ]; then
   if [ "$ULTIMO" != "$HOJE" ]; then
     echo "$HOJE" > "$AVISO_GUEST"
     LINK=$("$B/login-link.sh" start "$SLOT" 2>/dev/null) || LINK=""
-    avisar_login "Conta $SLOT ($EMAIL) segue sem login." "$LINK"
+    avisar_login "Conta $SLOT (${EMAIL%@*}) segue sem login." "$LINK"
   fi
   exit 0
 fi
@@ -74,5 +74,5 @@ echo "$(ts) sentinela removida. $(consequencia)"
 
 # Aviso no WhatsApp do operador pelo numero Cloud (POST /ops-notify — ver notify.sh).
 LINK=$("$B/login-link.sh" start "$SLOT" 2>/dev/null) || LINK=""
-avisar_login "Sessao da conta $SLOT ($EMAIL) caiu." "$LINK"
+avisar_login "Sessao da conta $SLOT (${EMAIL%@*}) caiu." "$LINK"
 exit 1

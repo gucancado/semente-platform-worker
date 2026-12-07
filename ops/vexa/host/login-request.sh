@@ -15,7 +15,7 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # Subshell: cada pedido carrega as variaveis da conta dele.
 atender() (
-  . "$D/conta.sh" "$1"; R="$2"; CAIU="Sessao da conta $SLOT ($EMAIL) caiu agora."
+  . "$D/conta.sh" "$1"; R="$2"; CAIU="Sessao da conta $SLOT (${EMAIL%@*}) caiu agora."
   echo "$(ts) [$SLOT] pedido de login ($R)"
   # 9>&-: tunel e vigia vivem ate 12h e, herdando o fd, segurariam a trava deste cron.
   URL=$("$B/login-link.sh" start "$SLOT" 2>>"$B/login-request.log" 9>&-); RC=$?
