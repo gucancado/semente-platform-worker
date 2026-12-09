@@ -33,7 +33,8 @@ test('prompt: marca autoria e avisa ausência de material', () => {
     clientName: 'Hoenka', today: '24/11/2026',
     messages: [{ at: '23/11 10:34', role: 'cliente', text: 'beleza' }], meetings: [],
   });
-  assert.match(system, /NO MÁXIMO 60 palavras/);
+  assert.match(system, /lista de 2 a 5 itens/);
+  assert.match(system, /NO MÁXIMO 70 palavras/);
   assert.match(system, /Proibido citar/);
   assert.match(user, /Cliente: Hoenka/);
   assert.match(user, /\[23\/11 10:34\] cliente: beleza/);
@@ -54,8 +55,13 @@ test('prompt: tarefas abertas e concluídas, e indisponíveis quando null', () =
   assert.match(none.user, /tarefas indisponíveis/);
 });
 
-test('cleanSummary: uma linha, sem markdown nem aspas externas', () => {
-  assert.equal(cleanSummary('"**Leads** ruins.\n\nCliente   insatisfeito."'), 'Leads ruins. Cliente insatisfeito.');
+test('cleanSummary: um item por linha, sem marcador, markdown nem aspas externas', () => {
+  assert.equal(
+    cleanSummary('- **Leads** ruins.\n\n*   Cliente   insatisfeito.\n• "Criativo novo aprovado."\n1. Troca de ponto focal.'),
+    'Leads ruins.\nCliente insatisfeito.\nCriativo novo aprovado.\nTroca de ponto focal.',
+  );
+  assert.equal(cleanSummary('"Semana sem novidades."'), 'Semana sem novidades.');
+  assert.equal(cleanSummary('Custo -5% no mês.'), 'Custo -5% no mês.');
 });
 
 test('clientNameFromGroup', () => {

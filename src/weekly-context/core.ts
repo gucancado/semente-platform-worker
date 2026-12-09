@@ -110,7 +110,7 @@ export function formatCompletedTask(t: ContextTask): string {
 
 export const WEEKLY_CONTEXT_SYSTEM = `Você escreve o resumo semanal de um cliente da agência BeeAds para a reunião tática interna da equipe. Ele é lido em segundos, no topo da tela do cliente, para dar o contexto da conta antes da conversa.
 
-Formato: um parágrafo de 2 a 4 frases curtas, NO MÁXIMO 60 palavras no total, português do Brasil, sem título, sem lista, sem markdown. Não comece com o nome do cliente.
+Formato: lista de 2 a 5 itens, um por linha, cada linha começando com "- ". Cada item é UMA frase curta com um único fato (até 15 palavras), e a lista toda tem NO MÁXIMO 70 palavras. Os itens seguem a ordem de prioridade abaixo (o mais importante primeiro). Português do Brasil, sem título, sem subitens, sem negrito nem outro markdown. Não comece com o nome do cliente.
 
 Foque nos últimos 7 dias; use o resto do material só como contexto.
 
@@ -120,7 +120,7 @@ Priorize, nesta ordem: (1) problema ou insatisfação do cliente; (2) pedido ou 
 
 Proibido citar (o painel já mostra): saldo, pagamentos, boletos, PIX, datas ou horários de reunião passada ou futura, contagem ou lista de tarefas, prazos, métricas de anúncios e de Instagram, alertas. Cite uma tarefa só quando ela cruzar com algo dito no grupo ou na reunião. Não use datas. Só use número se ele explicar um fato que não está no painel.
 
-Não invente: toda afirmação precisa estar nas mensagens, nos resumos de reunião ou nas tarefas. Falta de tarefa só conta como lacuna quando o pedido é claro. Não presuma gênero: chame de "o cliente" ou pelo nome da pessoa quando ele aparecer. Se a semana não teve nada relevante, diga isso em uma frase.`;
+Não invente: toda afirmação precisa estar nas mensagens, nos resumos de reunião ou nas tarefas. Falta de tarefa só conta como lacuna quando o pedido é claro. Não presuma gênero: chame de "o cliente" ou pelo nome da pessoa quando ele aparecer. Se a semana não teve nada relevante, devolva um único item dizendo isso.`;
 
 export function buildWeeklyContextPrompt(input: ContextInput): { system: string; user: string } {
   const msgs = input.messages.map((m) => `[${m.at}] ${m.role}: ${m.text}`).join('\n') || '(nenhuma mensagem no período)';
@@ -144,14 +144,26 @@ export function buildWeeklyContextPrompt(input: ContextInput): { system: string;
   return { system: WEEKLY_CONTEXT_SYSTEM, user };
 }
 
-/** Uma linha, sem markdown residual nem aspas de abertura/fecho. */
+/**
+ * Um item por linha, sem marcador de lista, markdown residual nem aspas de
+ * abertura/fecho; linhas vazias somem. O painel desenha cada linha como item
+ * (resumo antigo, em parágrafo, é uma linha só).
+ */
 export function cleanSummary(text: string): string {
   return text
-    .replace(/\*\*|__|^#+\s*/gm, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^["“](.*)["”]$/, '$1')
-    .trim();
+    .replace(/\*\*|__/g, '')
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\s*#+\s*/, '')
+        .replace(/^\s*(?:[-*•–]|\d+[.)])\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^["“](.*)["”]$/, '$1')
+        .trim(),
+    )
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** "Hoenka + BeeAds" → "Hoenka". */
