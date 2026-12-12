@@ -181,6 +181,22 @@ export async function createReconnectLink(
   }
 }
 
+/**
+ * Aponta um link de reconexão para a instância SUBSTITUTA do mesmo número.
+ * O link continua travado no mesmo telefone (`expected_phone` não muda): só o
+ * veículo troca. Nunca mexe em link de conexão nova nem em link já encerrado
+ * (consumed/blocked/expired).
+ */
+export async function retargetReconnectLink(pool: Pool, token: string, newInstance: string): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `UPDATE whatsapp_provision_links
+        SET target_instance = $2
+      WHERE token = $1 AND target_instance IS NOT NULL AND status IN ('active', 'exhausted')`,
+    [token, newInstance],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
 export type SettleResult =
   | { kind: 'none' }
   | { kind: 'skipped_no_phone' }

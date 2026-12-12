@@ -2,6 +2,7 @@ import { fetchLatestMessageTs, getConnectionState, type EvolutionDeps } from '..
 import { isOwnDownNotice } from './down-notify.js';
 import { isFromOwnCloudRecord } from './own-cloud.js';
 import type { SystemProbe } from './down-notify-service.js';
+import { laterOf } from './live-traffic.js';
 
 /**
  * Sondas reais da vigia de sistema sobre a Evolution. Sem config aqui dentro — a
@@ -20,11 +21,25 @@ export function makeEvolutionProbe(
   evolution: EvolutionDeps,
   listPeerInstances: () => Promise<string[]>,
   ownPhones: string[],
+  /**
+   * Última mensagem recebida ao vivo pelo WORKER para a instância
+   * (`latestLiveInboundTs`). Quando presente, `latestStoreTs` devolve o mais
+   * recente entre o store e ela: o store da Evolution pode parar de gravar com
+   * a sessão saudável (medido em 2026-12-11), e só ele como prova de vida gerava
+   * queda falsa. Falha desta leitura não derruba a do store.
+   */
+  latestLiveTs?: (instance: string) => Promise<Date | null>,
 ): SystemProbe {
   const skip = (r: unknown) => isOwnDownNotice(r) || isFromOwnCloudRecord(r, ownPhones);
   return {
     connectionState: (i: string) => getConnectionState(evolution, i),
-    latestStoreTs: (i: string) => fetchLatestMessageTs(evolution, i, { skip }),
+    latestStoreTs: async (i: string) => {
+      const [store, live] = await Promise.all([
+        fetchLatestMessageTs(evolution, i, { skip }),
+        latestLiveTs ? latestLiveTs(i).catch(() => null) : Promise.resolve(null),
+      ]);
+      return laterOf(store, live);
+    },
     listPeerInstances,
   };
 }

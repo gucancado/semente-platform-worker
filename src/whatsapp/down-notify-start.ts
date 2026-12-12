@@ -12,6 +12,7 @@ import type { EvolutionDeps } from '../evolution/client.js';
 import { archiveChat, fetchInstanceOwner, findProbeInStore, markMessageAsRead } from '../evolution/client.js';
 import { currentSystemTargets } from './monitor-watch-targets.js';
 import { listProbeTargets, runProbeTick, type ProbeDeps } from './connection-probe-service.js';
+import { latestLiveInboundTs } from './live-traffic.js';
 // buildProbeConfig/probeStarted moram em `connection-probe.ts` (módulo
 // ZERO-IMPORT) pra o teste puro de config não precisar de `--env-file` só
 // porque este arquivo importa `config.ts` — re-exportadas aqui pra quem já
@@ -93,6 +94,7 @@ export function buildSystemProbe(pool: Pool): SystemProbe {
     { baseUrl: config.EVOLUTION_API_URL, apiKey: config.EVOLUTION_API_KEY },
     () => listConnectedInstances(pool),
     config.WHATSAPP_CLOUD_OWN_PHONES,
+    (instance) => latestLiveInboundTs(pool, instance),
   );
 }
 

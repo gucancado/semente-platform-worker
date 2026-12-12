@@ -3,10 +3,10 @@ import { sharedQrCache } from './qr-cache.js';
 import type { Pool } from 'pg';
 import { randomBytes } from 'node:crypto';
 import { config } from '../config.js';
-import { getNumber, renameNumberLabel, getNumberByInstance, setNumberLifecycle, normalizePhone, updateNumberStatus } from './numbers.js';
-import { createProvisioning, getProvisioning, deleteProvisioning } from './provisioning.js';
-import { createProvisionLink, createReconnectLink, getProvisionLink, computeLinkState, incrementLinkClick, refundLinkClick, markLinkConsumed, generateLinkToken } from './provision-links.js';
-import { createEvolutionInstance, ensureEvolutionInstance, getConnectionState, setInstanceWebhook, logoutInstance, deleteInstance, type EvolutionDeps } from '../evolution/client.js';
+import { getNumber, renameNumberLabel, getNumberByInstance, getNumberByWorkspacePhone, setNumberLifecycle, normalizePhone, updateNumberStatus } from './numbers.js';
+import { createProvisioning, getProvisioning, deleteProvisioning, extendProvisioning } from './provisioning.js';
+import { createProvisionLink, createReconnectLink, getProvisionLink, computeLinkState, incrementLinkClick, refundLinkClick, markLinkConsumed, generateLinkToken, retargetReconnectLink } from './provision-links.js';
+import { createEvolutionInstance, ensureEvolutionInstance, getConnectionState, setInstanceWebhook, logoutInstance, deleteInstance, isSessionSocketClosed, type EvolutionDeps } from '../evolution/client.js';
 import { syncGroupSubjects } from './group-sync.js';
 import { backfillNumber } from './backfill.js';
 import { setGroupExposure } from './thread-meta.js';
@@ -15,6 +15,10 @@ import { openProbeEpisodeOf } from './connection-probe-store.js';
 import { markSystemProbeEpisodeStateDriven } from './down-notify-store.js';
 
 const PROVISION_TTL_SECONDS = 90;
+// Substituta de reconexão: a página não refaz o provisionamento sozinha (só
+// consulta o QR), então o staging precisa durar o tempo de a pessoa pegar o
+// celular. Vencido, o reaper apaga a instância e o próximo clique cria outra.
+const REPLACEMENT_TTL_SECONDS = 15 * 60;
 const LINK_MAX_CLICKS = 10;
 const LINK_TTL_DAYS = 7;
 
@@ -250,9 +254,66 @@ export function registerProvisionRoutes(app: FastifyInstance, deps: { pool: Pool
     return reply.send({ ok: true });
   });
 
-  // ── Reconexão por link: serve o QR de uma instância QUE JÁ EXISTE ──────────
-  // Nunca cria (ensureEvolutionInstance criaria uma se o token apontasse pra uma
-  // morta) e nunca deleta (não há abort — a instância é a do cliente, com histórico).
+  /**
+   * Sessão IRRECUPERÁVEL na instância do link (socket fechado com estado `open`,
+   * logout que falha, ou instância que sumiu da Evolution): cria uma instância
+   * SUBSTITUTA para o MESMO número e aponta o link para ela.
+   *
+   * - Só para número de workspace: a identidade durável do link é
+   *   (workspace, telefone esperado). Instância de sistema não tem substituição
+   *   (o slot do monitor aponta para o nome da instância) → erro, como antes.
+   * - O número NÃO muda de instância aqui. Só muda quando a substituta conectar
+   *   com o telefone esperado (`handleConnectionEvent` → `claimNumberByPhone`,
+   *   que preserva o histórico). Telefone diferente: a substituta é descartada
+   *   e o número fica intocado.
+   * - O staging (TTL de REPLACEMENT_TTL_SECONDS) carrega o token do link; é por
+   *   ele que o webhook reconhece a substituta e exige a trava de telefone.
+   */
+  async function startReplacement(
+    req: any, reply: any, token: string,
+    link: { targetInstance: string | null; workspaceId: string | null; expectedPhone: string | null },
+    reason: 'socket_closed' | 'logout_failed' | 'instance_missing',
+  ) {
+    const failure = () => reason === 'instance_missing'
+      ? reply.code(404).send({ error: 'instance_not_found' })
+      : reply.code(502).send({ error: 'evolution_unavailable' });
+    const number = link.workspaceId ? await getNumberByWorkspacePhone(deps.pool, link.workspaceId, link.expectedPhone) : null;
+    if (!number || !link.workspaceId) {
+      req.log.warn({ instance: link.targetInstance, reason }, 'reconnect-link: sessão irrecuperável e sem número de workspace para substituir');
+      return failure();
+    }
+    const inc = await incrementLinkClick(deps.pool, token);
+    if (!inc.ok) {
+      const code = inc.state === 'not_found' ? 404 : 409;
+      return reply.code(code).send({ error: 'link_unavailable', state: inc.state });
+    }
+    const instance = generateInstanceName(link.workspaceId);
+    try {
+      await createProvisioning(deps.pool, {
+        evolutionInstance: instance, workspaceId: link.workspaceId, createdBy: req.actingUser ?? 'reconnect-link',
+        ttlSeconds: REPLACEMENT_TTL_SECONDS, provisionLinkToken: token,
+      });
+      await createEvolutionInstance(deps.evolution, instance, deps.webhook);
+      if (!(await retargetReconnectLink(deps.pool, token, instance))) throw new Error('link encerrado durante a substituição');
+    } catch (e) {
+      await deleteProvisioning(deps.pool, instance).catch(() => {});
+      try { await deleteInstance(deps.evolution, instance); } catch { /* idempotente */ }
+      await refundLinkClick(deps.pool, token).catch(() => {});
+      req.log.error({ err: (e as Error).message, instance: link.targetInstance, reason }, 'reconnect-link: criação da instância substituta falhou');
+      return reply.code(502).send({ error: 'evolution_unavailable' });
+    }
+    req.log.warn(
+      { from: link.targetInstance, to: instance, numberId: number.id, reason },
+      'reconnect-link: sessão irrecuperável — instância substituta criada',
+    );
+    return reply.send({ instance });
+  }
+
+  // ── Reconexão por link: serve o QR da instância do número ──────────────────
+  // Nunca deleta a instância do cliente (não há abort — ela tem histórico) e não
+  // usa ensureEvolutionInstance. Cria instância nova em UM caso só: sessão
+  // irrecuperável na atual (`startReplacement`), e mesmo aí o número só migra
+  // depois de conectar com o telefone esperado.
   // O consumo definitivo do link acontece no WEBHOOK (connection-events); aqui só o
   // atalho inequívoco de instância já open, onde não há pareamento novo a validar.
   app.post('/admin/whatsapp/link/:token/reconnect', async (req: any, reply) => {
@@ -267,10 +328,17 @@ export function registerProvisionRoutes(app: FastifyInstance, deps: { pool: Pool
     try {
       conn = await getConnectionState(deps.evolution, link.targetInstance);
     } catch (e) {
-      if (isEvolution404(e)) return reply.code(404).send({ error: 'instance_not_found' });
+      // Instância sumiu da Evolution (substituta cujo QR venceu e o reaper apagou,
+      // ou instância removida): o número ganha uma substituta nova.
+      if (isEvolution404(e)) return startReplacement(req, reply, token, link, 'instance_missing');
       return reply.code(502).send({ error: 'evolution_unavailable' });
     }
     if (conn === 'open') {
+      // Socket fechado com estado `open`: prova direta, independe de a sonda já ter
+      // aberto episódio. Logout e restart não funcionam aqui (ver isSessionSocketClosed).
+      if (await isSessionSocketClosed(deps.evolution, link.targetInstance)) {
+        return startReplacement(req, reply, token, link, 'socket_closed');
+      }
       // Zumbi: a Evolution diz open, mas a sonda provou que a sessão está morta.
       // O humano abriu o link — derruba a sessão morta e segue para o QR.
       if (await openProbeEpisodeOf(deps.pool, link.targetInstance)) {
@@ -278,7 +346,7 @@ export function registerProvisionRoutes(app: FastifyInstance, deps: { pool: Pool
           await logoutInstance(deps.evolution, link.targetInstance);
         } catch (e) {
           if (isEvolution404(e)) return reply.code(404).send({ error: 'instance_not_found' });
-          return reply.code(502).send({ error: 'evolution_unavailable' });
+          return startReplacement(req, reply, token, link, 'logout_failed');
         }
         // A Evolution só reescreve o estado no PRÓXIMO webhook de connection.update —
         // se o 'close' dele se perder (webhook reafirmado só embaixo; socket morto no
@@ -314,6 +382,9 @@ export function registerProvisionRoutes(app: FastifyInstance, deps: { pool: Pool
       await refundLinkClick(deps.pool, token).catch(() => {});
       return reply.code(502).send({ error: 'evolution_unavailable' });
     }
+    // Link já apontando para uma substituta viva: o clique renova o prazo dela,
+    // senão o reaper a apagaria com a pessoa olhando o QR. No-op sem staging.
+    await extendProvisioning(deps.pool, link.targetInstance, REPLACEMENT_TTL_SECONDS).catch(() => {});
     return reply.send({ instance: link.targetInstance });
   });
 
@@ -337,8 +408,10 @@ export function registerProvisionRoutes(app: FastifyInstance, deps: { pool: Pool
     // Falha aqui é do BANCO, não da Evolution — fora do try abaixo para não sair
     // rotulada 'evolution_unavailable' quando o problema é outro.
     let isZombie: boolean;
+    let isReplacement: boolean;
     try {
       isZombie = (await openProbeEpisodeOf(deps.pool, instance)) != null;
+      isReplacement = (await getProvisioning(deps.pool, instance)) != null;
     } catch (e) {
       req.log.error({ err: (e as Error).message, instance }, 'reconnect-link: falha ao consultar episódio de sonda');
       return reply.code(500).send({ error: 'internal_error' });
@@ -348,6 +421,10 @@ export function registerProvisionRoutes(app: FastifyInstance, deps: { pool: Pool
       // Estado open só consome quando não há episódio `probe` aberto (zumbi) —
       // havendo, segue para o QR (a Evolution mente, a sonda já provou).
       if ((await getConnectionState(deps.evolution, instance)) === 'open' && !isZombie) {
+        // Substituta ainda em staging: quem decide é o WEBHOOK, que confere o
+        // telefone antes de migrar o número. Consumir aqui, por polling, tiraria
+        // o link de baixo da trava no intervalo entre o `open` e o webhook.
+        if (isReplacement) return reply.send({ state: 'connecting' });
         await markLinkConsumed(deps.pool, token, null);
         return reply.send({ state: 'connected' });
       }

@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { qrFromWebhook, sharedQrCache } from './qr-cache.js';
 import { updateNumberStatus, getNumberByInstance, upsertConnectedNumber, claimNumberByPhone, normalizePhone } from './numbers.js';
 import { getProvisioning, deleteProvisioning, markProvisioningBlocked } from './provisioning.js';
-import { markLinkConsumed, settleReconnectLinks } from './provision-links.js';
+import { getProvisionLink, markLinkConsumed, settleReconnectLinks } from './provision-links.js';
 import { seedDefaultReasons } from './disqualify-reasons.js';
 import { seedDefaultSourceSignals } from './source-signals.js';
 import { getOrCreateSettings } from './workspace-settings.js';
@@ -88,6 +88,27 @@ export async function handleConnectionEvent(pool: Pool, payload: any): Promise<b
     if (prov) {
       const phone = extractPhone(payload.data);
       const evoDeps = { baseUrl: config.EVOLUTION_API_URL, apiKey: config.EVOLUTION_API_KEY };
+      // Substituta de um link de RECONEXÃO (staging criado por startReplacement):
+      // só assume o número se o aparelho pareado for o telefone travado no link.
+      // Conferido direto aqui, e não pelo resultado do settle acima, porque link
+      // `exhausted` (10º QR, que vale) não passa pelo settle. Sem telefone no
+      // payload não há como provar a identidade: descarta — o próximo clique no
+      // link cria outra substituta.
+      if (prov.provisionLinkToken) {
+        const link = await getProvisionLink(pool, prov.provisionLinkToken);
+        if (link?.targetInstance) {
+          const expected = normalizePhone(link.expectedPhone);
+          if (!phone || !expected || phone !== expected || link.status === 'blocked') {
+            logoutInstance(evoDeps, instance)
+              .catch(() => {})
+              .then(() => deleteInstance(evoDeps, instance))
+              .catch(() => {});
+            await deleteProvisioning(pool, instance);
+            console.error(`[reconnect-link] substituta ${instance} descartada: telefone ${phone ?? 'ausente'} ≠ esperado ${expected ?? 'ausente'}`);
+            return true;
+          }
+        }
+      }
       if (phone) {
         const claim = await claimNumberByPhone(pool, { phone, newWorkspaceId: prov.workspaceId, evolutionInstance: instance });
         if (claim.kind === 'blocked') {

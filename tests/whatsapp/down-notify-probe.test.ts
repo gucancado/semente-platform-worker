@@ -57,3 +57,43 @@ test('latestStoreTs pula o aviso de queda (isOwnDownNotice) mesmo sem remoteJidA
   const ts = await probe.latestStoreTs('saturno');
   assert.equal(ts!.getTime(), 1789990000 * 1000);
 });
+
+// ── Prova de vida pelo que o WORKER recebeu (2026-12) ────────────────────────
+// O store da Evolution parou de gravar em números saudáveis; só ele como prova
+// de vida gerava queda falsa. `latestStoreTs` passa a devolver o mais recente
+// entre o store e a última mensagem recebida ao vivo pelo worker.
+function storeFetch(tsSec: number | null) {
+  const records = tsSec == null ? [] : [{
+    key: { remoteJid: '5531977776666@s.whatsapp.net', fromMe: false, id: 'real-1' },
+    message: { conversation: 'oi' },
+    messageTimestamp: tsSec,
+  }];
+  return (async (url: string) => {
+    if (/\/chat\/findMessages\//.test(url)) {
+      return { ok: true, status: 200, json: async () => ({ messages: { records, total: records.length, pages: 1 } }) } as any;
+    }
+    throw new Error(`chamada inesperada: ${url}`);
+  }) as any;
+}
+
+test('latestStoreTs: store parado e worker recebendo → vale a mensagem do worker', async () => {
+  const live = new Date(1790000000 * 1000);
+  const probe = makeEvolutionProbe({ baseUrl: 'https://evo', apiKey: 'k', fetch: storeFetch(1789900000) }, async () => [], [], async () => live);
+  assert.equal((await probe.latestStoreTs('inst-1'))!.getTime(), live.getTime());
+});
+
+test('latestStoreTs: store mais novo que o worker → vale o store', async () => {
+  const probe = makeEvolutionProbe({ baseUrl: 'https://evo', apiKey: 'k', fetch: storeFetch(1790000500) }, async () => [], [], async () => new Date(1790000000 * 1000));
+  assert.equal((await probe.latestStoreTs('inst-1'))!.getTime(), 1790000500 * 1000);
+});
+
+test('latestStoreTs: store vazio e worker com mensagem → não é mais null', async () => {
+  const live = new Date(1790000000 * 1000);
+  const probe = makeEvolutionProbe({ baseUrl: 'https://evo', apiKey: 'k', fetch: storeFetch(null) }, async () => [], [], async () => live);
+  assert.equal((await probe.latestStoreTs('inst-1'))!.getTime(), live.getTime());
+});
+
+test('latestStoreTs: leitura do worker falhando não derruba a do store', async () => {
+  const probe = makeEvolutionProbe({ baseUrl: 'https://evo', apiKey: 'k', fetch: storeFetch(1789900000) }, async () => [], [], async () => { throw new Error('banco fora'); });
+  assert.equal((await probe.latestStoreTs('inst-1'))!.getTime(), 1789900000 * 1000);
+});

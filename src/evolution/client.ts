@@ -98,6 +98,34 @@ export async function getConnectionState(deps: EvolutionDeps, instance: string):
 export async function setPresenceUnavailable(deps: EvolutionDeps, instance: string) {
   await call(deps, 'POST', `/instance/setPresence/${instance}`, { presence: 'unavailable' });
 }
+/**
+ * `true` quando a Evolution reporta a instância como `open` mas o socket da
+ * sessão está FECHADO: toda chamada que usa o socket responde 400
+ * `Connection Closed`. Medido em 2026-12 na v2.3.7 (FXN e Bluma RH, 5 dias
+ * assim): nesse estado NADA pela API reabre a sessão na mesma instância —
+ * `/instance/restart` é no-op (fecha o que já fechou e, como o estado diz
+ * `open`, não reconecta), e logout/delete falham porque tentam avisar o
+ * WhatsApp pelo socket morto. Só uma instância nova (ou reiniciar o processo
+ * da Evolution) recupera o número.
+ *
+ * Erro de rede/timeout = `false`: sem resposta não há prova de socket fechado.
+ */
+export async function isSessionSocketClosed(deps: EvolutionDeps, instance: string): Promise<boolean> {
+  const f = deps.fetch ?? fetch;
+  try {
+    const res = await f(`${deps.baseUrl}/instance/setPresence/${instance}`, {
+      method: 'POST',
+      headers: { apikey: deps.apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ presence: 'unavailable' }),
+      signal: AbortSignal.timeout(EVO_TIMEOUT_MS),
+    } as any);
+    if (res.ok) return false;
+    const body = await res.json().catch(() => null);
+    return /Connection Closed/i.test(JSON.stringify(body ?? ''));
+  } catch {
+    return false;
+  }
+}
 export async function logoutInstance(deps: EvolutionDeps, instance: string) { await call(deps, 'DELETE', `/instance/logout/${instance}`); }
 export async function deleteInstance(deps: EvolutionDeps, instance: string) { await call(deps, 'DELETE', `/instance/delete/${instance}`); }
 export async function sendText(deps: EvolutionDeps, instance: string, to: string, text: string): Promise<{ sendId: string }> {

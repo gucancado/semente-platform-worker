@@ -40,6 +40,15 @@ export async function getProvisioning(pool: Pool, instance: string): Promise<Pro
   return rows[0] ? map(rows[0]) : null;
 }
 
+/** Renova o prazo de um staging existente. No-op (false) se não houver staging. */
+export async function extendProvisioning(pool: Pool, instance: string, ttlSeconds: number): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `UPDATE whatsapp_provisioning SET expires_at = NOW() + ($2 || ' seconds')::interval WHERE evolution_instance = $1`,
+    [instance, String(ttlSeconds)],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
 export async function deleteProvisioning(pool: Pool, instance: string): Promise<void> {
   await pool.query(`DELETE FROM whatsapp_provisioning WHERE evolution_instance = $1`, [instance]);
 }

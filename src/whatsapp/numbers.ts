@@ -36,6 +36,17 @@ export async function getNumberByInstance(pool: Pool, instance: string) {
   const { rows } = await pool.query(`${SELECT} WHERE evolution_instance = $1`, [instance]);
   return rows[0] ? map(rows[0]) : null;
 }
+/**
+ * Número ativo (não removido) do workspace com este telefone. É a identidade
+ * DURÁVEL de um link de reconexão: a instância é só o veículo e pode ser
+ * trocada quando a sessão antiga fica irrecuperável.
+ */
+export async function getNumberByWorkspacePhone(pool: Pool, workspaceId: string, phone: string | null | undefined) {
+  const p = normalizePhone(phone);
+  if (!p) return null;
+  const { rows } = await pool.query(`${SELECT} WHERE workspace_id = $1 AND phone = $2 AND removed_at IS NULL`, [workspaceId, p]);
+  return rows[0] ? map(rows[0]) : null;
+}
 export async function getNumber(pool: Pool, id: number) {
   const { rows } = await pool.query(`${SELECT} WHERE id = $1`, [id]);
   return rows[0] ? map(rows[0]) : null;
