@@ -85,6 +85,8 @@ export function planMonitorIngest(p: { isMonitor: boolean; isGroup: boolean; has
 /** Campos de mídia da cópia (grupo com WHATSAPP_MEDIA_GROUPS=on). Ausente = texto puro. */
 export type MonitorCopyMedia = {
   kind: string; mime: string | null; durationS: number | null; sizeBytes: number | null; filename: string | null; status: string;
+  /** 'pending' quando o áudio vai pra fila de transcrição (groupMediaQueue). */
+  transcriptionStatus?: 'pending' | null;
 };
 
 export type MonitorCopyRow = {
@@ -121,15 +123,17 @@ export async function insertMonitorCopy(pool: Pool, row: MonitorCopyRow): Promis
   const { rows } = await pool.query(
     `INSERT INTO messages (agent, project, channel, identifier, author, direction, text, evolution_event_id,
                            whatsapp_number_id, workspace_id, ingest_source,
-                           kind, media_mime, media_duration_s, media_size_bytes, media_filename, media_status)
+                           kind, media_mime, media_duration_s, media_size_bytes, media_filename, media_status,
+                           transcription_status)
      VALUES ($1, NULL, $2, $3, $4, 'inbound', $5, $6, NULL, NULL, 'backup',
-             COALESCE($7, 'text'), $8, $9, $10, $11, $12)
+             COALESCE($7, 'text'), $8, $9, $10, $11, $12, $13)
      ON CONFLICT (agent, evolution_event_id)
        WHERE direction = 'inbound' AND evolution_event_id IS NOT NULL
        DO NOTHING
      RETURNING id`,
     [row.agent, row.channel, row.identifier, row.author, row.text, row.evolution_event_id,
-      m?.kind ?? null, m?.mime ?? null, m?.durationS ?? null, m?.sizeBytes ?? null, m?.filename ?? null, m?.status ?? null],
+      m?.kind ?? null, m?.mime ?? null, m?.durationS ?? null, m?.sizeBytes ?? null, m?.filename ?? null, m?.status ?? null,
+      m?.transcriptionStatus ?? null],
   );
   if (rows[0]) return { inserted: true, id: Number(rows[0].id) };
   if (!m) return { inserted: false, id: null };

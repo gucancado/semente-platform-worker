@@ -69,7 +69,9 @@ export async function loadContextInputs(
        )
        SELECT to_char(m.created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM HH24:MI') AS at,
               CASE WHEN m.author IN (SELECT author FROM team) THEN 'BeeAds' ELSE 'cliente' END AS role,
-              m.text
+              -- Áudio transcrito (desde 2026-12-14) entra como fala, marcado.
+              CASE WHEN m.kind = 'audio' AND m.transcription_status = 'done' THEN '(áudio) ' || m.text
+                   ELSE m.text END AS text
          FROM messages m
          JOIN whatsapp_groups g ON g.jid = m.identifier AND g.agent = 'saturno'
         WHERE m.agent = 'saturno' AND g.linked_workspace_id = $1

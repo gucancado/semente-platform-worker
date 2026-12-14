@@ -58,8 +58,8 @@ export function mediaIngestPlan(i: MediaIngestInput): MediaIngestPlan {
  * fora da mig 067 por custo de armazenamento, e entraram em 2026-12 a pedido do
  * Gustavo, pra conversa do grupo no painel mostrar foto, áudio e arquivo.
  *
- * Difere do plano de DM em um ponto: ÁUDIO entra aqui (só o arquivo, pra tocar no
- * painel — sem transcrição, que é o trilho de DM e custa OpenAI). O teto por
+ * Difere do plano de DM em um ponto: ÁUDIO entra aqui. Desde 2026-12-14 ele é
+ * também transcrito (ver groupMediaQueue); até então ia só o arquivo. O teto por
  * arquivo e a regra da figurinha são os mesmos.
  */
 export function groupMediaIngestPlan(i: Omit<MediaIngestInput, 'isGroup'> & { groups: 'off' | 'on' }): MediaIngestPlan {
@@ -73,6 +73,20 @@ export function groupMediaIngestPlan(i: Omit<MediaIngestInput, 'isGroup'> & { gr
     return { record: true, status: 'skipped_size' };
   }
   return { record: true, status: 'pending' };
+}
+
+/**
+ * Qual fila baixa o arquivo de uma cópia de grupo já planejada como `pending`.
+ *
+ * Áudio vai pra fila de TRANSCRIÇÃO (desde 2026-12-14): ela baixa da Evolution,
+ * guarda no R2 e grava a transcrição no texto — é o texto que o resumo semanal
+ * do workspace lê, e com só o marcador "[áudio]" o que foi dito por voz no grupo
+ * ficava fora do resumo. Custo medido: ~4 min de áudio por semana na frota
+ * (US$ 0,003/min). Com a transcrição desligada (`off`), o áudio segue na fila de
+ * mídia como antes: só o arquivo, pra tocar no painel.
+ */
+export function groupMediaQueue(kind: MediaKind, transcribeMode: 'off' | 'manual' | 'auto'): 'transcription' | 'media' {
+  return kind === 'audio' && transcribeMode !== 'off' ? 'transcription' : 'media';
 }
 
 const LABEL: Record<Exclude<MediaKind, 'audio'>, string> = {

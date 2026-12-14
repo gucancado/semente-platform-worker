@@ -6,6 +6,7 @@ import {
   contentDisposition,
   mediaExtension,
   groupMediaIngestPlan,
+  groupMediaQueue,
   mediaIngestPlan,
   mediaMessageText,
   mediaObjectKey,
@@ -66,6 +67,13 @@ test('grupo: imagem e ÁUDIO dentro do teto são baixados', () => {
     groupMediaIngestPlan(groupInput({ media: media({ kind: 'audio', mime: 'audio/ogg' }) })),
     { record: true, status: 'pending' },
   );
+});
+test('grupo: áudio vai pra fila de transcrição; com transcrição off, fica na de mídia', () => {
+  assert.equal(groupMediaQueue('audio', 'auto'), 'transcription');
+  assert.equal(groupMediaQueue('audio', 'manual'), 'transcription');
+  assert.equal(groupMediaQueue('audio', 'off'), 'media');
+  assert.equal(groupMediaQueue('image', 'auto'), 'media');
+  assert.equal(groupMediaQueue('document', 'auto'), 'media');
 });
 test('grupo: figurinha e tipo fora da lista viram só marcador; teto vale também pra áudio', () => {
   assert.deepEqual(groupMediaIngestPlan(groupInput({ media: media({ kind: 'sticker' }) })), { record: true, status: 'skipped_policy' });

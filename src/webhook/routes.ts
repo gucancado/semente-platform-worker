@@ -17,7 +17,7 @@ import { createTask } from '../bloquim/client.js';
 import { computeScheduledAt } from '../triggers/quiet-hours.js';
 import { agentsToTrigger, quarantineUnknownInstance } from '../whatsapp/reaction.js';
 import { detectAndTagSource } from '../whatsapp/source-signals.js';
-import { groupMediaIngestPlan, mediaIngestPlan, mediaMessageText } from '../whatsapp/media-policy.js';
+import { groupMediaIngestPlan, groupMediaQueue, mediaIngestPlan, mediaMessageText } from '../whatsapp/media-policy.js';
 import { insertWhatsappMediaJob } from '../whatsapp/media-jobs.js';
 import { loadMonitors, monitorForInstance, planMonitorIngest, hasMonitorGroupRow, buildMonitorCopy, insertMonitorCopy } from '../whatsapp/group-monitors.js';
 import { extractProbeCode, ownCloudMatch, ownCloudText } from '../whatsapp/own-cloud.js';
@@ -257,6 +257,9 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
             media: msg.media, maxBytes: config.WHATSAPP_MEDIA_MAX_BYTES, kinds: config.WHATSAPP_MEDIA_KINDS,
           });
           const media = groupMedia.record && msg.media ? { parsed: msg.media, status: groupMedia.status } : null;
+          // Áudio baixável vai pra fila de transcrição (o resumo semanal lê o texto).
+          const transcribe = media?.status === 'pending'
+            && groupMediaQueue(media.parsed.kind, config.TRANSCRIBE_MODE) === 'transcription';
           if (planMonitorIngest({ isMonitor: true, isGroup: true, hasMonitorRow: hasRow, hasText: !!text, hasMedia: !!media }) === 'copy') {
             const copy = await insertMonitorCopy(pool, buildMonitorCopy({
               channel: msg.channel, identifier: msg.identifier, author: msg.author ?? null,
@@ -265,12 +268,19 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
               media: media ? {
                 kind: media.parsed.kind, mime: media.parsed.mime, durationS: media.parsed.durationS,
                 sizeBytes: media.parsed.sizeBytes, filename: media.parsed.filename, status: media.status,
+                transcriptionStatus: transcribe ? 'pending' : null,
               } : undefined,
             }));
             // Job em TODA entrega (não só na que inseriu): cobre a queda entre a cópia
             // e o job, e o outro monitor vira um segundo caminho de download. O job é
             // único por (número, evento) e o serviço ignora mensagem já resolvida.
-            if (media?.status === 'pending' && copy.id != null && resolved.numberId != null) {
+            if (transcribe && copy.id != null && resolved.numberId != null) {
+              await insertTranscriptionJob({
+                message_id: copy.id, whatsapp_number_id: resolved.numberId, workspace_id: null,
+                instance: msg.instance, evolution_event_id: msg.rawEventId, direction: 'inbound',
+                is_group: true, identifier: msg.identifier, inbox_id: null, raw_envelope: (req.body as any)?.data ?? {},
+              });
+            } else if (media?.status === 'pending' && copy.id != null && resolved.numberId != null) {
               await insertWhatsappMediaJob(pool, {
                 message_id: copy.id, whatsapp_number_id: resolved.numberId, workspace_id: null,
                 instance: msg.instance, evolution_event_id: msg.rawEventId, kind: media.parsed.kind,

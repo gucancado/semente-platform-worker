@@ -52,9 +52,22 @@ async function maybeTrigger(deps: ProcessDeps, job: TranscriptionJob) {
 /** Processa 1 job já claimado (attempts bumpado pelo claim). */
 export async function processJob(deps: ProcessDeps, job: TranscriptionJob): Promise<void> {
   const { pool } = deps;
-  const { rows } = await pool.query<{ media_duration_s: number | null; media_mime: string | null; workspace_id: string | null }>(
-    `SELECT media_duration_s, media_mime, workspace_id FROM messages WHERE id = $1`, [job.message_id]);
+  const { rows } = await pool.query<{
+    media_duration_s: number | null; media_mime: string | null; workspace_id: string | null;
+    transcription_status: string | null; media_status: string | null;
+  }>(
+    `SELECT media_duration_s, media_mime, workspace_id, transcription_status, media_status FROM messages WHERE id = $1`, [job.message_id]);
   const msg = rows[0];
+  // Áudio de grupo chega pelos DOIS monitores: cada um cria um job (único por
+  // número+evento) para a MESMA cópia. Quem chegar depois só sai da fila — sem
+  // isso o áudio seria transcrito e cobrado duas vezes.
+  if (job.is_group && (!msg || msg.transcription_status === 'done' || msg.transcription_status === 'failed')) {
+    await markTranscriptionDone(job.id);
+    return;
+  }
+  // Cópia de grupo nasce com media_status='pending' (trilho de mídia); aqui quem
+  // guarda o arquivo é a transcrição, então o status acompanha a media_key.
+  const mediaStatusField = msg?.media_status != null ? { media_status: 'stored' } : {};
   const durationS = msg?.media_duration_s ?? null;
   const mime = msg?.media_mime ?? 'audio/ogg';
   const key = `whatsapp-audio/${job.workspace_id ?? 'na'}/${job.whatsapp_number_id}/${job.message_id}.ogg`;
@@ -74,14 +87,14 @@ export async function processJob(deps: ProcessDeps, job: TranscriptionJob): Prom
     const buf = Buffer.from(media.base64, 'base64');
     if (durationS && durationS > deps.maxDurationS) {
       await deps.r2.putAndVerify(key, buf, mime, deps.r2.bucket);
-      await updateMsg(pool, job.message_id, { media_key: key, media_mime: mime, transcription_status: 'failed', text: '[áudio longo — não transcrito]' });
+      await updateMsg(pool, job.message_id, { media_key: key, media_mime: mime, ...mediaStatusField, transcription_status: 'failed', text: '[áudio longo — não transcrito]' });
       await markTranscriptionDone(job.id); // tira da fila; status da msg = failed
       return;
     }
 
     // 3) upload + grava media_key ANTES do ASR (falha do ASR ainda deixa áudio ouvível)
     await deps.r2.putAndVerify(key, buf, mime, deps.r2.bucket);
-    await updateMsg(pool, job.message_id, { media_key: key, media_mime: mime });
+    await updateMsg(pool, job.message_id, { media_key: key, media_mime: mime, ...mediaStatusField });
 
     // 4) transcreve
     const t = await deps.provider.transcribe(buf, { mime: media.mimetype ?? mime, durationS });
@@ -118,6 +131,10 @@ export async function processJob(deps: ProcessDeps, job: TranscriptionJob): Prom
     if (res.systemic) deps.onSystemicFailure?.(msgErr);
     if (!res.retried) {
       await updateMsg(pool, job.message_id, { transcription_status: 'failed', text: '[áudio — transcrição indisponível]' });
+      // Cópia de grupo sem arquivo guardado: o painel não pode ficar em "baixando…".
+      if (msg?.media_status != null) {
+        await pool.query(`UPDATE messages SET media_status = 'failed' WHERE id = $1 AND media_key IS NULL`, [job.message_id]);
+      }
       fireTrigger = true; // falha terminal: dispara mesmo assim, não travar o lead
     }
   }

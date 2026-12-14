@@ -86,6 +86,33 @@ test('cap de duração: não chama ASR, sobe ogg, failed com placeholder de long
   assert.match(m[0].text, /longo/i);
 });
 
+test('áudio de grupo (cópia do monitor): transcreve, guarda arquivo, sem trigger; 2º monitor não cobra de novo', async () => {
+  await pool.query(`INSERT INTO whatsapp_numbers (id, workspace_id, evolution_instance, mode) VALUES (2,'ws-2','inst-2','agent_operated')`);
+  const { rows: ins } = await pool.query(
+    `INSERT INTO messages (agent, channel, identifier, author, direction, text, evolution_event_id, ingest_source,
+                           kind, media_mime, media_duration_s, media_status, transcription_status)
+     VALUES ('saturno','whatsapp','123@g.us','+55b','inbound','[áudio]','G1','backup','audio','audio/ogg',5,'pending','pending')
+     RETURNING id`);
+  const messageId = Number(ins[0].id);
+  for (const n of [1, 2]) {
+    await insertTranscriptionJob({ message_id: messageId, whatsapp_number_id: n, workspace_id: null, instance: `inst-${n}`,
+      evolution_event_id: 'G1', direction: 'inbound', is_group: true, identifier: '123@g.us', inbox_id: null, raw_envelope: { key: { id: 'G1' } } });
+  }
+  let calls = 0;
+  const counting = { transcribe: async () => { calls += 1; return { text: 'fala do grupo', model: 'gpt-4o-mini-transcribe', costUsd: 0.001 }; } };
+  for (const job of await claimDueTranscriptionJobs(10)) await processJob(deps({ provider: counting }), job);
+  assert.equal(calls, 1);
+  const { rows: m } = await pool.query(`SELECT text, transcription_status, media_status, media_key FROM messages WHERE id=$1`, [messageId]);
+  assert.equal(m[0].text, 'fala do grupo');
+  assert.equal(m[0].transcription_status, 'done');
+  assert.equal(m[0].media_status, 'stored');
+  assert.ok(m[0].media_key);
+  const { rows: j } = await pool.query(`SELECT count(*)::int c FROM transcription_jobs WHERE status='done'`);
+  assert.equal(j[0].c, 2);
+  const { rows: trig } = await pool.query(`SELECT count(*)::int c FROM pending_triggers`);
+  assert.equal(trig[0].c, 0);
+});
+
 test('mode=manual não dispara trigger mesmo inbound', async () => {
   await pool.query(`INSERT INTO workspace_agents (workspace_id, agent, enabled, config) VALUES ('ws-1','mercurio',TRUE,'{"operates_numbers":[1],"reaction_mode":"reactive"}'::jsonb)`);
   const job = await seedJob('inbound');
